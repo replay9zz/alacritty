@@ -190,6 +190,12 @@ This section documents the *[window]* table of the configuration file.
 
 	Default: _"None"_
 
+*tab_close_button* = _"Left"_ | _"Right"_ # _(Windows/Linux/BSD only)_
+
+	Side of the tabs on which their close button is placed.
+
+	Default: _"Left"_
+
 *resize_increments* = _true_ | _false_ # _(works on macOS/X11/Wayland)_
 
 	Prefer resizing window by discrete steps equal to cell dimensions.
@@ -617,6 +623,11 @@ This section documents the *[terminal]* table of the configuration file.
 	Default:
 		Linux/BSD/macOS: _$SHELL_ or the user's login shell, if _$SHELL_ is unset++
 Windows: _"powershell"_
+
+	On Windows, PowerShell is started with an integration script which sets the
+	window title to the running command or current directory, and makes _cd_
+	without arguments go to the home directory. Set _shell.args_ to any value,
+	such as [_"-NoLogo"_], to disable it.
 
 	Example:
 		*shell* = { program = _"/bin/zsh"_, args = [_"-l"_] }
