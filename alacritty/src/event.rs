@@ -999,9 +999,11 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
 
     fn create_new_tab(&mut self) {
         #[cfg(not(windows))]
-        let options = TerminalOptions {
-            working_directory: foreground_process_path(self.master_fd, self.shell_pid).ok(),
-            ..Default::default()
+        let options = {
+            let mut options = TerminalOptions::default();
+            options.working_directory =
+                foreground_process_path(self.master_fd, self.shell_pid).ok();
+            options
         };
         #[cfg(windows)]
         let options = TerminalOptions::default();
