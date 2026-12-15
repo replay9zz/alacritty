@@ -45,6 +45,8 @@ mod panic;
 mod polling;
 mod renderer;
 mod scheduler;
+#[cfg(windows)]
+mod shell_integration;
 mod string;
 mod tab;
 mod window_context;

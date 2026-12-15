@@ -318,7 +318,8 @@ impl WindowContext {
         let titles = self.tabs.iter().enumerate().map(|(i, tab)| {
             if i == self.active_tab { window_title.into() } else { tab.title.clone() }
         });
-        self.display.tab_bar = TabBar::new(titles.collect(), self.active_tab);
+        let close_button = self.config.window.tab_close_button;
+        self.display.tab_bar = TabBar::new(titles.collect(), self.active_tab, close_button);
     }
 
     /// ID of the active tab.

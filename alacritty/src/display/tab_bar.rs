@@ -4,6 +4,7 @@ use std::cmp;
 
 use unicode_width::UnicodeWidthChar;
 
+use crate::config::window::TabCloseButton;
 use crate::display::SHORTENER;
 use crate::string::{ShortenDirection, StrShortener};
 
@@ -13,8 +14,11 @@ const MAX_TAB_WIDTH: usize = 30;
 /// Minimum width of a tab in columns required to show its close button.
 const MIN_CLOSE_BUTTON_WIDTH: usize = 10;
 
+/// Button for closing a tab, placed at the tab's start.
+const LEFT_CLOSE_BUTTON: &str = " ×";
+
 /// Button for closing a tab, placed at the tab's end.
-const CLOSE_BUTTON: &str = "× ";
+const RIGHT_CLOSE_BUTTON: &str = "× ";
 
 /// Button for creating a new tab, placed after the last tab.
 const NEW_TAB_BUTTON: &str = " + ";
@@ -32,11 +36,12 @@ pub enum TabBarElement {
 pub struct TabBar {
     titles: Vec<String>,
     active: usize,
+    close_button: TabCloseButton,
 }
 
 impl TabBar {
-    pub fn new(titles: Vec<String>, active: usize) -> Self {
-        Self { titles, active }
+    pub fn new(titles: Vec<String>, active: usize, close_button: TabCloseButton) -> Self {
+        Self { titles, active, close_button }
     }
 
     /// Whether the tab bar should be shown.
@@ -60,8 +65,9 @@ impl TabBar {
             None
         } else if column < tabs_end {
             let index = column / tab_width;
-            let remaining = tab_width - column % tab_width;
-            if tab_width >= MIN_CLOSE_BUTTON_WIDTH && remaining <= CLOSE_BUTTON.chars().count() {
+            let offset = column % tab_width;
+            let (left, right) = self.close_buttons(tab_width);
+            if offset < left.chars().count() || offset >= tab_width - right.chars().count() {
                 Some(TabBarElement::CloseButton(index))
             } else {
                 Some(TabBarElement::Tab(index))
@@ -83,7 +89,7 @@ impl TabBar {
             .titles
             .iter()
             .enumerate()
-            .map(|(i, title)| (i * tab_width, Some(i), Self::tab_text(i, title, tab_width)))
+            .map(|(i, title)| (i * tab_width, Some(i), self.tab_text(i, title, tab_width)))
             .take_while(|(start, ..)| start + tab_width <= columns)
             .collect();
 
@@ -101,10 +107,19 @@ impl TabBar {
         (available / cmp::max(self.titles.len(), 1)).clamp(1, MAX_TAB_WIDTH)
     }
 
+    /// Text of the close button at the start and end of each tab.
+    fn close_buttons(&self, tab_width: usize) -> (&'static str, &'static str) {
+        match self.close_button {
+            _ if tab_width < MIN_CLOSE_BUTTON_WIDTH => ("", ""),
+            TabCloseButton::Left => (LEFT_CLOSE_BUTTON, ""),
+            TabCloseButton::Right => ("", RIGHT_CLOSE_BUTTON),
+        }
+    }
+
     /// Text for a single tab, always filling the entire `width`.
-    fn tab_text(index: usize, title: &str, width: usize) -> String {
-        let button = if width >= MIN_CLOSE_BUTTON_WIDTH { CLOSE_BUTTON } else { "" };
-        let label_width = width - button.chars().count();
+    fn tab_text(&self, index: usize, title: &str, width: usize) -> String {
+        let (left, right) = self.close_buttons(width);
+        let label_width = width - left.chars().count() - right.chars().count();
 
         // Strip characters which do not occupy any cells, since they'd break the alignment.
         let title = title.chars().filter(|c| c.width().is_some_and(|width| width > 0));
@@ -119,7 +134,7 @@ impl TabBar {
             StrShortener::new(&label, max_width, ShortenDirection::Right, Some(SHORTENER))
                 .collect();
 
-        format!("{label:<label_width$}{button}")
+        format!("{left}{label:<label_width$}{right}")
     }
 }
 
@@ -128,7 +143,11 @@ mod tests {
     use super::*;
 
     fn tab_bar(titles: &[&str]) -> TabBar {
-        TabBar::new(titles.iter().map(|title| title.to_string()).collect(), 0)
+        tab_bar_with_button(titles, TabCloseButton::Right)
+    }
+
+    fn tab_bar_with_button(titles: &[&str], close_button: TabCloseButton) -> TabBar {
+        TabBar::new(titles.iter().map(|title| title.to_string()).collect(), 0, close_button)
     }
 
     #[test]
@@ -155,6 +174,23 @@ mod tests {
         assert_eq!(tab_bar.element_at(59, 100), Some(TabBarElement::CloseButton(1)));
         assert_eq!(tab_bar.element_at(62, 100), Some(TabBarElement::NewTabButton));
         assert_eq!(tab_bar.element_at(63, 100), None);
+    }
+
+    #[test]
+    fn left_close_button() {
+        let tab_bar = tab_bar_with_button(&["a", "b"], TabCloseButton::Left);
+
+        // Each tab is 10 columns wide.
+        assert_eq!(tab_bar.element_at(0, 23), Some(TabBarElement::CloseButton(0)));
+        assert_eq!(tab_bar.element_at(1, 23), Some(TabBarElement::CloseButton(0)));
+        assert_eq!(tab_bar.element_at(2, 23), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.element_at(9, 23), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.element_at(10, 23), Some(TabBarElement::CloseButton(1)));
+        assert_eq!(tab_bar.element_at(20, 23), Some(TabBarElement::NewTabButton));
+        assert_eq!(tab_bar.segments(23)[0].2, " × 1: a   ");
+
+        // Narrow tabs do not have a close button.
+        assert_eq!(tab_bar.element_at(0, 21), Some(TabBarElement::Tab(0)));
     }
 
     #[test]

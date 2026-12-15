@@ -22,6 +22,8 @@ use crate::cli::TerminalOptions;
 use crate::config::UiConfig;
 use crate::display::SizeInfo;
 use crate::event::{Event, EventProxy, InlineSearchState, SearchState};
+#[cfg(windows)]
+use crate::shell_integration;
 
 /// Process-wide unique identifier of a tab.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -91,6 +93,9 @@ impl Tab {
     ) -> Result<Self, Box<dyn Error>> {
         let mut pty_config = config.pty_config();
         options.override_pty_config(&mut pty_config);
+
+        #[cfg(windows)]
+        shell_integration::inject(&mut pty_config);
 
         info!("PTY dimensions: {:?} x {:?}", size_info.screen_lines(), size_info.columns());
 

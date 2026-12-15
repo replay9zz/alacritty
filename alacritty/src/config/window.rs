@@ -65,6 +65,17 @@ pub struct WindowConfig {
 
     /// Window level.
     pub level: WindowLevel,
+
+    /// Side of the tabs on which their close button is placed.
+    pub tab_close_button: TabCloseButton,
+}
+
+/// Placement of the close button inside a tab.
+#[derive(ConfigDeserialize, Serialize, Default, Debug, Copy, Clone, PartialEq, Eq)]
+pub enum TabCloseButton {
+    #[default]
+    Left,
+    Right,
 }
 
 impl Default for WindowConfig {
@@ -85,6 +96,7 @@ impl Default for WindowConfig {
             decorations_theme_variant: Default::default(),
             option_as_alt: Default::default(),
             level: Default::default(),
+            tab_close_button: Default::default(),
         }
     }
 }
