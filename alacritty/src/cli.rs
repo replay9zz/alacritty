@@ -12,9 +12,9 @@ use toml::Value;
 
 use alacritty_terminal::tty::Options as PtyOptions;
 
-use crate::config::UiConfig;
 use crate::config::ui_config::Program;
 use crate::config::window::{Class, Identity};
+use crate::config::{UiConfig, expand_home};
 use crate::logging::LOG_TARGET_IPC_CONFIG;
 
 /// CLI options for the main Alacritty executable.
@@ -177,9 +177,9 @@ impl TerminalOptions {
 
     /// Override the [`PtyOptions`]'s fields with the [`TerminalOptions`].
     pub fn override_pty_config(&self, pty_config: &mut PtyOptions) {
-        if let Some(working_directory) = &self.working_directory {
+        if let Some(working_directory) = self.working_directory.clone().map(expand_home) {
             if working_directory.is_dir() {
-                pty_config.working_directory = Some(working_directory.to_owned());
+                pty_config.working_directory = Some(working_directory);
             } else {
                 error!("Invalid working directory: {working_directory:?}");
             }

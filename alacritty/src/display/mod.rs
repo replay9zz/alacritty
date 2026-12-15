@@ -49,6 +49,7 @@ use crate::display::cursor::IntoRects;
 use crate::display::damage::{DamageTracker, damage_y_to_viewport_y};
 use crate::display::hint::{HintMatch, HintState};
 use crate::display::meter::Meter;
+use crate::display::tab_bar::TabBar;
 use crate::display::window::Window;
 use crate::event::{Event, EventType, Mouse, SearchState};
 use crate::message_bar::{MessageBuffer, MessageType};
@@ -61,6 +62,7 @@ pub mod color;
 pub mod content;
 pub mod cursor;
 pub mod hint;
+pub mod tab_bar;
 pub mod window;
 
 mod bell;
@@ -158,8 +160,11 @@ pub struct SizeInfo<T = f32> {
     /// Horizontal window padding.
     padding_x: T,
 
-    /// Vertical window padding.
+    /// Vertical offset of the terminal grid, including the tab bar.
     padding_y: T,
+
+    /// Height of the tab bar above the terminal grid.
+    tab_bar_height: T,
 
     /// Number of lines in the viewport.
     screen_lines: usize,
@@ -177,6 +182,7 @@ impl From<SizeInfo<f32>> for SizeInfo<u32> {
             cell_height: size_info.cell_height as u32,
             padding_x: size_info.padding_x as u32,
             padding_y: size_info.padding_y as u32,
+            tab_bar_height: size_info.tab_bar_height as u32,
             screen_lines: size_info.screen_lines,
             columns: size_info.columns,
         }
@@ -255,9 +261,32 @@ impl SizeInfo<f32> {
             cell_height,
             padding_x: padding_x.floor(),
             padding_y: padding_y.floor(),
+            tab_bar_height: 0.,
             screen_lines,
             columns,
         }
+    }
+
+    /// Vertical padding below the terminal grid.
+    #[inline]
+    pub fn padding_bottom(&self) -> f32 {
+        self.padding_y - self.tab_bar_height
+    }
+
+    /// Move the terminal grid down by one line, to make space for the tab bar.
+    #[inline]
+    pub fn reserve_tab_bar(&mut self) {
+        self.padding_y += self.cell_height;
+        self.tab_bar_height = self.cell_height;
+        self.reserve_lines(1);
+    }
+
+    /// Get the tab bar column at the specified window coordinates.
+    #[inline]
+    pub fn tab_bar_column(&self, x: usize, y: usize) -> Option<usize> {
+        let x = x.checked_sub(self.padding_x as usize)?;
+        (self.tab_bar_height > 0. && y < self.padding_y as usize)
+            .then(|| x / self.cell_width as usize)
     }
 
     #[inline]
@@ -384,6 +413,9 @@ pub struct Display {
 
     /// Font size used by the window.
     pub font_size: FontSize,
+
+    /// Tabs shown above the terminal.
+    pub tab_bar: TabBar,
 
     // Mouse point position when highlighting hints.
     hint_mouse_point: Option<Point>,
@@ -537,6 +569,7 @@ impl Display {
             hint_mouse_point: Default::default(),
             pending_update: Default::default(),
             cursor_hidden: Default::default(),
+            tab_bar: Default::default(),
             meter: Default::default(),
             ime: Default::default(),
         })
@@ -699,6 +732,10 @@ impl Display {
             config.window.dynamic_padding,
         );
 
+        if self.tab_bar.is_visible() {
+            new_size.reserve_tab_bar();
+        }
+
         // Update number of column/lines in the viewport.
         let search_active = search_state.history_index.is_some();
         let message_bar_lines = message_buffer.message().map_or(0, |m| m.text(&new_size).len());
@@ -711,15 +748,22 @@ impl Display {
         }
 
         // Resize when terminal when its dimensions have changed.
-        if self.size_info.screen_lines() != new_size.screen_lines
-            || self.size_info.columns() != new_size.columns()
+        //
+        // This compares against the terminal rather than the old size, since background tabs are
+        // only resized once they become active.
+        if terminal.screen_lines() != new_size.screen_lines()
+            || terminal.columns() != new_size.columns()
         {
             // Resize PTY.
             pty_resize_handle.on_resize(new_size.into());
 
             // Resize terminal.
             terminal.resize(new_size);
+        }
 
+        if self.size_info.screen_lines() != new_size.screen_lines()
+            || self.size_info.columns() != new_size.columns()
+        {
             // Resize damage tracking.
             self.damage_tracker.resize(new_size.screen_lines(), new_size.columns());
         }
@@ -880,6 +924,18 @@ impl Display {
 
         let mut rects = lines.rects(&metrics, &size_info);
 
+        // Draw tab bar background.
+        let show_tab_bar = size_info.tab_bar_height > 0.;
+        if show_tab_bar {
+            let (width, height) = (size_info.width(), size_info.padding_y());
+            let bg = config.colors.footer_bar_background();
+            rects.push(RenderRect::new(0., 0., width, height, bg, 1.));
+
+            // Always damage the tab bar, since its titles could have changed.
+            let (width, height) = (width as i32, height as i32);
+            self.damage_tracker.frame().add_viewport_rect(&size_info, 0, 0, width, height);
+        }
+
         if let Some(vi_cursor_point) = vi_cursor_point {
             // Indicate vi mode by showing the cursor's position in the top right corner.
             let line = (-vi_cursor_point.line.0 + size_info.bottommost_line().0) as usize;
@@ -1008,6 +1064,10 @@ impl Display {
             self.renderer.draw_rects(&size_info, &metrics, rects);
         }
 
+        if show_tab_bar {
+            self.draw_tab_bar(config);
+        }
+
         self.draw_render_timer(config);
 
         // Draw hyperlink uri preview.
@@ -1044,6 +1104,17 @@ impl Display {
         }
 
         self.damage_tracker.swap_damage();
+    }
+
+    /// Clear all state which is tied to the currently displayed terminal.
+    ///
+    /// This must be called whenever a different terminal is going to be displayed.
+    pub fn reset_terminal_state(&mut self) {
+        self.vi_highlighted_hint = None;
+        self.highlighted_hint = None;
+        self.hint_mouse_point = None;
+        self.hint_state.stop();
+        self.damage_tracker.frame().mark_fully_damaged();
     }
 
     /// Update to a new configuration.
@@ -1323,6 +1394,30 @@ impl Display {
             &self.size_info,
             &mut self.glyph_cache,
         );
+    }
+
+    /// Draw the labels of the tab bar.
+    #[inline(never)]
+    fn draw_tab_bar(&mut self, config: &UiConfig) {
+        // The tab bar is above the first terminal line, so it requires its own viewport.
+        let mut size_info = self.size_info;
+        size_info.padding_y = size_info.padding_bottom();
+        size_info.tab_bar_height = 0.;
+        self.renderer.resize(&size_info);
+
+        for (column, index, text) in self.tab_bar.segments(size_info.columns()) {
+            let (fg, bg) = if index == Some(self.tab_bar.active()) {
+                (config.colors.primary.foreground, config.colors.primary.background)
+            } else {
+                (config.colors.footer_bar_foreground(), config.colors.footer_bar_background())
+            };
+
+            let point = Point::new(0, Column(column));
+            let glyph_cache = &mut self.glyph_cache;
+            self.renderer.draw_string(point, fg, bg, text.chars(), &size_info, glyph_cache);
+        }
+
+        self.renderer.resize(&self.size_info);
     }
 
     /// Draw render timer.

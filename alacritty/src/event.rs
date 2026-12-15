@@ -4,7 +4,6 @@ use crate::ConfigMonitor;
 use glutin::config::GetGlConfig;
 use std::borrow::Cow;
 use std::cmp::min;
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::error::Error;
 use std::ffi::OsStr;
@@ -46,7 +45,7 @@ use alacritty_terminal::vte::ansi::NamedColor;
 
 #[cfg(unix)]
 use crate::cli::{IpcConfig, ParsedOptions};
-use crate::cli::{Options as CliOptions, WindowOptions};
+use crate::cli::{Options as CliOptions, TerminalOptions, WindowOptions};
 use crate::clipboard::Clipboard;
 use crate::config::ui_config::{HintAction, HintInternalAction};
 use crate::config::{self, UiConfig};
@@ -63,6 +62,7 @@ use crate::message_bar::{Message, MessageBuffer};
 #[cfg(unix)]
 use crate::polling::ipc::{self, SocketReply};
 use crate::scheduler::{Scheduler, TimerId, Topic};
+use crate::tab::{TabId, TabSelection};
 use crate::window_context::WindowContext;
 #[cfg(not(windows))]
 use alacritty_terminal::tty::foreground_process_path;
@@ -80,7 +80,7 @@ const MAX_SEARCH_HISTORY_SIZE: usize = 255;
 const TOUCH_ZOOM_FACTOR: f32 = 0.01;
 
 /// Cooldown between invocations of the bell command.
-const BELL_CMD_COOLDOWN: Duration = Duration::from_millis(100);
+pub const BELL_CMD_COOLDOWN: Duration = Duration::from_millis(100);
 
 /// The event processor.
 ///
@@ -194,6 +194,58 @@ impl Processor {
 
         self.windows.insert(window_context.id(), window_context);
         Ok(())
+    }
+
+    /// Close a tab, or the entire window if it is the last one.
+    fn close_tab(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, tab_id: TabId) {
+        self.flush_window_events(event_loop, window_id);
+
+        let is_last_tab = match self.windows.get_mut(&window_id) {
+            Some(window_context) => !window_context.close_tab(&mut self.scheduler, tab_id),
+            None => return,
+        };
+
+        if is_last_tab {
+            self.close_window(event_loop, window_id);
+        }
+    }
+
+    /// Close a window, shutting down Alacritty if it was the last one.
+    fn close_window(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId) {
+        let window_context = match self.windows.remove(&window_id) {
+            Some(window_context) => window_context,
+            None => return,
+        };
+
+        // Unschedule pending events.
+        self.scheduler.unschedule_window(window_id);
+
+        // Shutdown if no more terminals are open.
+        if self.windows.is_empty() && !self.cli_options.daemon {
+            // Write ref tests of last window to disk.
+            if self.config.debug.ref_test {
+                window_context.write_ref_test_results();
+            }
+
+            event_loop.exit();
+        }
+    }
+
+    /// Process all events queued for a window.
+    ///
+    /// This must be called before changing a window's active tab, since queued events are always
+    /// processed by the active tab.
+    fn flush_window_events(&mut self, _event_loop: &ActiveEventLoop, window_id: WindowId) {
+        if let Some(window_context) = self.windows.get_mut(&window_id) {
+            window_context.handle_event(
+                #[cfg(target_os = "macos")]
+                _event_loop,
+                &self.proxy,
+                &mut self.clipboard,
+                &mut self.scheduler,
+                WinitEvent::AboutToWait,
+            );
+        }
     }
 
     /// Run the event loop.
@@ -415,8 +467,41 @@ impl ApplicationHandler<Event> for Processor {
                     );
                 }
             },
+            // Create a new tab.
+            (EventType::CreateTab(options), Some(window_id)) => {
+                self.flush_window_events(event_loop, *window_id);
+                if let Some(window_context) = self.windows.get_mut(window_id) {
+                    let proxy = self.proxy.clone();
+                    if let Err(err) =
+                        window_context.create_tab(proxy, &mut self.scheduler, &options)
+                    {
+                        error!("Could not open tab: {err:?}");
+                    }
+                }
+            },
+            // Change the active tab.
+            (EventType::SelectTab(selection), Some(window_id)) => {
+                self.flush_window_events(event_loop, *window_id);
+                if let Some(window_context) = self.windows.get_mut(window_id) {
+                    window_context.select_tab(&mut self.scheduler, selection);
+                }
+            },
+            // Close a tab, regardless of whether its terminal has exited.
+            (EventType::CloseTab(index), Some(window_id)) => {
+                let tab_id = self.windows.get(window_id).and_then(|window| window.tab_id(index));
+                if let Some(tab_id) = tab_id {
+                    self.close_tab(event_loop, *window_id, tab_id);
+                }
+            },
+            // Close a window with all of its tabs.
+            (EventType::CloseWindow, Some(window_id)) => self.close_window(event_loop, *window_id),
             (EventType::Terminal(TerminalEvent::Wakeup), Some(window_id)) => {
                 if let Some(window_context) = self.windows.get_mut(window_id) {
+                    // Background tabs are not visible, so there's nothing to redraw.
+                    if event.tab_id.is_some_and(|id| id != window_context.active_tab_id()) {
+                        return;
+                    }
+
                     window_context.dirty = true;
                     if window_context.display.window.has_frame {
                         window_context.display.window.request_redraw();
@@ -424,28 +509,12 @@ impl ApplicationHandler<Event> for Processor {
                 }
             },
             (EventType::Terminal(TerminalEvent::Exit), Some(window_id)) => {
-                // Remove the closed terminal.
-                let window_context = match self.windows.entry(*window_id) {
+                let tab_id = event.tab_id.filter(|id| {
                     // Don't exit when terminal exits if user asked to hold the window.
-                    Entry::Occupied(window_context)
-                        if !window_context.get().display.window.hold =>
-                    {
-                        window_context.remove()
-                    },
-                    _ => return,
-                };
-
-                // Unschedule pending events.
-                self.scheduler.unschedule_window(window_context.id());
-
-                // Shutdown if no more terminals are open.
-                if self.windows.is_empty() && !self.cli_options.daemon {
-                    // Write ref tests of last window to disk.
-                    if self.config.debug.ref_test {
-                        window_context.write_ref_test_results();
-                    }
-
-                    event_loop.exit();
+                    self.windows.get(window_id).is_some_and(|window| window.closes_on_exit(*id))
+                });
+                if let Some(tab_id) = tab_id {
+                    self.close_tab(event_loop, *window_id, tab_id);
                 }
             },
             // NOTE: This event bypasses batching to minimize input latency.
@@ -459,6 +528,15 @@ impl ApplicationHandler<Event> for Processor {
             },
             (payload, Some(window_id)) => {
                 if let Some(window_context) = self.windows.get_mut(window_id) {
+                    // Handle events from tabs which aren't currently displayed.
+                    let active_tab_id = window_context.active_tab_id();
+                    if let Some(tab_id) = event.tab_id.filter(|id| *id != active_tab_id) {
+                        if let EventType::Terminal(event) = payload {
+                            window_context.handle_background_event(tab_id, event);
+                        }
+                        return;
+                    }
+
                     window_context.handle_event(
                         #[cfg(target_os = "macos")]
                         event_loop,
@@ -531,13 +609,16 @@ pub struct Event {
     /// Limit event to a specific window.
     window_id: Option<WindowId>,
 
+    /// Tab the event originated from.
+    tab_id: Option<TabId>,
+
     /// Event payload.
     payload: EventType,
 }
 
 impl Event {
     pub fn new<I: Into<Option<WindowId>>>(payload: EventType, window_id: I) -> Self {
-        Self { window_id: window_id.into(), payload }
+        Self { window_id: window_id.into(), tab_id: None, payload }
     }
 }
 
@@ -555,6 +636,11 @@ pub enum EventType {
     Message(Message),
     Scroll(Scroll),
     CreateWindow(WindowOptions),
+    CloseWindow,
+    CreateTab(TerminalOptions),
+    SelectTab(TabSelection),
+    /// Close the tab with the specified index, or the active tab.
+    CloseTab(Option<usize>),
     #[cfg(unix)]
     IpcConfig(IpcConfig),
     #[cfg(unix)]
@@ -909,6 +995,30 @@ impl<'a, N: Notify + 'a, T: EventListener> input::ActionContext<T> for ActionCon
         let _ = self
             .event_proxy
             .send_event(Event::new(EventType::CreateWindow(WindowOptions::default()), None));
+    }
+
+    fn create_new_tab(&mut self) {
+        #[cfg(not(windows))]
+        let options = TerminalOptions {
+            working_directory: foreground_process_path(self.master_fd, self.shell_pid).ok(),
+            ..Default::default()
+        };
+        #[cfg(windows)]
+        let options = TerminalOptions::default();
+
+        self.send_window_event(EventType::CreateTab(options));
+    }
+
+    fn select_tab(&mut self, selection: TabSelection) {
+        self.send_window_event(EventType::SelectTab(selection));
+    }
+
+    fn close_tab(&mut self, index: Option<usize>) {
+        self.send_window_event(EventType::CloseTab(index));
+    }
+
+    fn close_window(&mut self) {
+        self.send_window_event(EventType::CloseWindow);
     }
 
     fn spawn_daemon<I, S>(&self, program: &str, args: I)
@@ -1658,6 +1768,11 @@ impl<'a, N: Notify + 'a, T: EventListener> ActionContext<'a, N, T> {
         }
     }
 
+    /// Send an event to this window through the event loop.
+    fn send_window_event(&self, event: EventType) {
+        let _ = self.event_proxy.send_event(Event::new(event, self.display.window.id()));
+    }
+
     fn schedule_blinking(&mut self) {
         let window_id = self.display.window.id();
         let timer_id = TimerId::new(Topic::BlinkCursor, window_id);
@@ -1786,6 +1901,8 @@ pub struct Mouse {
     pub block_hint_launcher: bool,
     pub hint_highlight_dirty: bool,
     pub inside_text_area: bool,
+    /// Whether the last mouse press was inside the tab bar.
+    pub tab_bar_pressed: bool,
     pub x: usize,
     pub y: usize,
 }
@@ -1803,6 +1920,7 @@ impl Default for Mouse {
             hint_highlight_dirty: Default::default(),
             block_hint_launcher: Default::default(),
             inside_text_area: Default::default(),
+            tab_bar_pressed: Default::default(),
             accumulated_scroll: Default::default(),
             x: Default::default(),
             y: Default::default(),
@@ -1877,12 +1995,14 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     TerminalEvent::Title(title) => {
                         if !self.ctx.preserve_title && self.ctx.config.window.dynamic_title {
                             self.ctx.window().set_title(title);
+                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
                         }
                     },
                     TerminalEvent::ResetTitle => {
                         let window_config = &self.ctx.config.window;
                         if !self.ctx.preserve_title && window_config.dynamic_title {
                             self.ctx.display.window.set_title(window_config.identity.title.clone());
+                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
                         }
                     },
                     TerminalEvent::Bell => {
@@ -1942,15 +2062,15 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                 EventType::Message(_)
                 | EventType::ConfigReload(_)
                 | EventType::CreateWindow(_)
+                | EventType::CloseWindow
+                | EventType::CreateTab(_)
+                | EventType::SelectTab(_)
+                | EventType::CloseTab(_)
                 | EventType::Frame => (),
             },
             WinitEvent::WindowEvent { event, .. } => {
                 match event {
-                    WindowEvent::CloseRequested => {
-                        // User asked to close the window, so no need to hold it.
-                        self.ctx.window().hold = false;
-                        self.ctx.terminal.exit();
-                    },
+                    WindowEvent::CloseRequested => self.ctx.close_window(),
                     WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                         let old_scale_factor =
                             mem::replace(&mut self.ctx.window().scale_factor, scale_factor);
@@ -2082,21 +2202,26 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
 pub struct EventProxy {
     proxy: EventLoopProxy<Event>,
     window_id: WindowId,
+    tab_id: TabId,
 }
 
 impl EventProxy {
-    pub fn new(proxy: EventLoopProxy<Event>, window_id: WindowId) -> Self {
-        Self { proxy, window_id }
+    pub fn new(proxy: EventLoopProxy<Event>, window_id: WindowId, tab_id: TabId) -> Self {
+        Self { proxy, window_id, tab_id }
     }
 
     /// Send an event to the event loop.
     pub fn send_event(&self, event: EventType) {
-        let _ = self.proxy.send_event(Event::new(event, self.window_id));
+        let _ = self.proxy.send_event(Event {
+            window_id: Some(self.window_id),
+            tab_id: Some(self.tab_id),
+            payload: event,
+        });
     }
 }
 
 impl EventListener for EventProxy {
     fn send_event(&self, event: TerminalEvent) {
-        let _ = self.proxy.send_event(Event::new(event.into(), self.window_id));
+        self.send_event(EventType::from(event));
     }
 }

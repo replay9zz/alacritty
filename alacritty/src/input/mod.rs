@@ -42,6 +42,7 @@ use crate::config::{
     Action, BindingMode, MouseAction, MouseEvent, SearchAction, UiConfig, ViAction,
 };
 use crate::display::hint::HintMatch;
+use crate::display::tab_bar::TabBarElement;
 use crate::display::window::{ImeInhibitor, Window};
 use crate::display::{Display, SizeInfo};
 use crate::event::{
@@ -49,6 +50,7 @@ use crate::event::{
 };
 use crate::message_bar::{self, Message};
 use crate::scheduler::{Scheduler, TimerId, Topic};
+use crate::tab::TabSelection;
 
 pub mod keyboard;
 
@@ -103,6 +105,10 @@ pub trait ActionContext<T: EventListener> {
     fn create_new_window(&mut self, _tabbing_id: Option<String>) {}
     #[cfg(not(target_os = "macos"))]
     fn create_new_window(&mut self) {}
+    fn create_new_tab(&mut self) {}
+    fn select_tab(&mut self, _selection: TabSelection) {}
+    fn close_tab(&mut self, _index: Option<usize>) {}
+    fn close_window(&mut self) {}
     fn change_font_size(&mut self, _delta: f32) {}
     fn reset_font_size(&mut self) {}
     fn pop_message(&mut self) {}
@@ -343,10 +349,8 @@ impl<T: EventListener> Execute<T> for Action {
             #[cfg(not(target_os = "macos"))]
             Action::Hide => ctx.window().set_visible(false),
             Action::Minimize => ctx.window().set_minimized(true),
-            Action::Quit => {
-                ctx.window().hold = false;
-                ctx.terminal_mut().exit();
-            },
+            Action::Quit => ctx.close_window(),
+            Action::CloseTab => ctx.close_tab(None),
             Action::IncreaseFontSize => ctx.change_font_size(FONT_SIZE_STEP),
             Action::DecreaseFontSize => ctx.change_font_size(-FONT_SIZE_STEP),
             Action::ResetFontSize => ctx.reset_font_size(),
@@ -440,6 +444,32 @@ impl<T: EventListener> Execute<T> for Action {
             Action::SelectTab9 => ctx.window().select_tab_at_index(8),
             #[cfg(target_os = "macos")]
             Action::SelectLastTab => ctx.window().select_last_tab(),
+            #[cfg(not(target_os = "macos"))]
+            Action::CreateNewTab => ctx.create_new_tab(),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectNextTab => ctx.select_tab(TabSelection::Next),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectPreviousTab => ctx.select_tab(TabSelection::Previous),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab1 => ctx.select_tab(TabSelection::Index(0)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab2 => ctx.select_tab(TabSelection::Index(1)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab3 => ctx.select_tab(TabSelection::Index(2)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab4 => ctx.select_tab(TabSelection::Index(3)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab5 => ctx.select_tab(TabSelection::Index(4)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab6 => ctx.select_tab(TabSelection::Index(5)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab7 => ctx.select_tab(TabSelection::Index(6)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab8 => ctx.select_tab(TabSelection::Index(7)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectTab9 => ctx.select_tab(TabSelection::Index(8)),
+            #[cfg(not(target_os = "macos"))]
+            Action::SelectLastTab => ctx.select_tab(TabSelection::Last),
             _ => (),
         }
     }
@@ -986,6 +1016,16 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
     }
 
     pub fn mouse_input(&mut self, state: ElementState, button: MouseButton) {
+        // Skip normal mouse events if the tab bar has been clicked.
+        if state == ElementState::Pressed {
+            if self.on_tab_bar_press(button) {
+                self.ctx.mouse_mut().tab_bar_pressed = true;
+                return;
+            }
+        } else if mem::take(&mut self.ctx.mouse_mut().tab_bar_pressed) {
+            return;
+        }
+
         match button {
             MouseButton::Left => self.ctx.mouse_mut().left_button_state = state,
             MouseButton::Middle => self.ctx.mouse_mut().middle_button_state = state,
@@ -1030,6 +1070,39 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                 ElementState::Released => self.on_mouse_release(button),
             }
         }
+    }
+
+    /// Handle mouse press inside the tab bar.
+    ///
+    /// This returns `false` if the mouse is outside of the tab bar.
+    fn on_tab_bar_press(&mut self, button: MouseButton) -> bool {
+        let column = match self.tab_bar_column() {
+            Some(column) => column,
+            None => return false,
+        };
+
+        let columns = self.ctx.size_info().columns();
+        let element = self.ctx.display().tab_bar.element_at(column, columns);
+        match (button, element) {
+            (MouseButton::Left, Some(TabBarElement::Tab(index))) => {
+                self.ctx.select_tab(TabSelection::Index(index));
+            },
+            (MouseButton::Left, Some(TabBarElement::NewTabButton)) => self.ctx.create_new_tab(),
+            (MouseButton::Left, Some(TabBarElement::CloseButton(index)))
+            | (
+                MouseButton::Middle,
+                Some(TabBarElement::Tab(index) | TabBarElement::CloseButton(index)),
+            ) => self.ctx.close_tab(Some(index)),
+            _ => (),
+        }
+
+        true
+    }
+
+    /// Tab bar column below the mouse cursor.
+    fn tab_bar_column(&self) -> Option<usize> {
+        let mouse = self.ctx.mouse();
+        self.ctx.size_info().tab_bar_column(mouse.x, mouse.y)
     }
 
     /// Attempt to find a binding and execute its action.
@@ -1101,7 +1174,9 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         // Function to check if mouse is on top of a hint.
         let hint_highlighted = |hint: &HintMatch| hint.should_highlight(point, hyperlink.as_ref());
 
-        if let Some(mouse_state) = self.message_bar_cursor_state() {
+        if self.tab_bar_column().is_some() {
+            CursorIcon::Default
+        } else if let Some(mouse_state) = self.message_bar_cursor_state() {
             mouse_state
         } else if self.ctx.display().highlighted_hint.as_ref().is_some_and(hint_highlighted) {
             CursorIcon::Pointer
