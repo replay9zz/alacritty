@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Build (Windows)
+    runs-on: windows-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: cargo test --release --workspace
+      - name: Build
+        run: cargo build --release
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 4.0.5
+      - name: Create msi installer
+        run: |
+          # Windows Installer only supports numeric versions.
+          sed 's/ Version="\([0-9.]*\)-dev"/ Version="\1"/' \
+            alacritty/windows/wix/alacritty.wxs > target/alacritty.wxs
+          wix extension add WixToolset.UI.wixext/4.0.5 WixToolset.Util.wixext/4.0.5
+          wix build -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext \
+            -out target/release/Alacritty-x64-installer.msi target/alacritty.wxs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alacritty-windows-x64
+          path: |
+            target/release/alacritty.exe
+            target/release/Alacritty-x64-installer.msi
+          if-no-files-found: error
+
+  linux:
+    name: Build (Linux)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake pkg-config libfreetype6-dev libfontconfig1-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev python3
+      - name: Test
+        run: cargo test --release --workspace
+      - name: Build
+        run: cargo build --release
