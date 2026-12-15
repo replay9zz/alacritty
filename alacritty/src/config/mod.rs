@@ -314,14 +314,18 @@ pub fn imports(
     Ok(import_paths)
 }
 
+/// Resolve paths starting with `~` relative to the user's home directory.
+pub fn expand_home(path: PathBuf) -> PathBuf {
+    match (path.strip_prefix("~"), home::home_dir()) {
+        (Ok(stripped), Some(home_dir)) if stripped.as_os_str().is_empty() => home_dir,
+        (Ok(stripped), Some(home_dir)) => home_dir.join(stripped),
+        _ => path,
+    }
+}
+
 /// Normalize import paths.
 pub fn normalize_import(base_config_path: &Path, import_path: impl Into<PathBuf>) -> PathBuf {
-    let mut import_path = import_path.into();
-
-    // Resolve paths relative to user's home directory.
-    if let (Ok(stripped), Some(home_dir)) = (import_path.strip_prefix("~/"), home::home_dir()) {
-        import_path = home_dir.join(stripped);
-    }
+    let mut import_path = expand_home(import_path.into());
 
     if import_path.is_relative() {
         if let Some(base_config_dir) = base_config_path.parent() {
@@ -440,6 +444,15 @@ not_blinking = "Always"
 [[window.some_array]]
 window = "Hello""#
         );
+    }
+
+    #[test]
+    fn home_expansion() {
+        let home = home::home_dir().unwrap();
+        assert_eq!(expand_home("~".into()), home);
+        assert_eq!(expand_home("~/a/b".into()), home.join("a/b"));
+        assert_eq!(expand_home("~user/a".into()), PathBuf::from("~user/a"));
+        assert_eq!(expand_home("/a/~".into()), PathBuf::from("/a/~"));
     }
 
     #[test]

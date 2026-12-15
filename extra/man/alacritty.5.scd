@@ -52,6 +52,12 @@ This section documents the *[general]* table of the configuration file.
 	Directory the shell is started in. When this is unset, or _"None"_, the
 	working directory of the parent process will be used.
 
+	Paths starting with _~_ are resolved relative to the user's home directory.
+	Changes apply to new windows and tabs.
+
+	Example:
+		working_directory = _"~/projects"_
+
 	Default: _"None"_
 
 *live_config_reload* = _true_ | _false_
@@ -852,6 +858,34 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 			Spawn a new instance of Alacritty.
 		*CreateNewWindow*
 			Create a new Alacritty window.
+		*CreateNewTab*
+			Create a new tab.
+		*CloseTab*
+			Close the active tab, or the window if it is the last one.
+		*SelectNextTab*
+			Select next tab.
+		*SelectPreviousTab*
+			Select previous tab.
+		*SelectTab1*
+			Select the first tab.
+		*SelectTab2*
+			Select the second tab.
+		*SelectTab3*
+			Select the third tab.
+		*SelectTab4*
+			Select the fourth tab.
+		*SelectTab5*
+			Select the fifth tab.
+		*SelectTab6*
+			Select the sixth tab.
+		*SelectTab7*
+			Select the seventh tab.
+		*SelectTab8*
+			Select the eighth tab.
+		*SelectTab9*
+			Select the ninth tab.
+		*SelectLastTab*
+			Select the last tab.
 		*ToggleFullscreen*
 			Toggle fullscreen.
 		*ToggleMaximized*
@@ -972,32 +1006,6 @@ _https://docs.rs/winit/latest/winit/keyboard/enum.Key.html#variant.Dead_
 			Enter fullscreen without occupying another space.
 		*HideOtherApplications*
 			Hide all windows other than Alacritty.
-		*CreateNewTab*
-			Create new window in a tab.
-		*SelectNextTab*
-			Select next tab.
-		*SelectPreviousTab*
-			Select previous tab.
-		*SelectTab1*
-			Select the first tab.
-		*SelectTab2*
-			Select the second tab.
-		*SelectTab3*
-			Select the third tab.
-		*SelectTab4*
-			Select the fourth tab.
-		*SelectTab5*
-			Select the fifth tab.
-		*SelectTab6*
-			Select the sixth tab.
-		*SelectTab7*
-			Select the seventh tab.
-		*SelectTab8*
-			Select the eighth tab.
-		*SelectTab9*
-			Select the ninth tab.
-		*SelectLastTab*
-			Select the last tab.
 
 		_Linux/BSD exclusive:_
 

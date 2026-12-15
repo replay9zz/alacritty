@@ -18,7 +18,6 @@ use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::tty::{Options as PtyOptions, Shell};
 
-use crate::config::LOG_TARGET_CONFIG;
 use crate::config::bell::BellConfig;
 use crate::config::bindings::{
     self, Action, Binding, BindingKey, KeyBinding, KeyLocation, ModeWrapper, ModsWrapper,
@@ -34,6 +33,7 @@ use crate::config::scrolling::Scrolling;
 use crate::config::selection::Selection;
 use crate::config::terminal::Terminal;
 use crate::config::window::WindowConfig;
+use crate::config::{LOG_TARGET_CONFIG, expand_home};
 
 /// Regex used for the default URL hint.
 #[rustfmt::skip]
@@ -130,8 +130,19 @@ impl UiConfig {
     /// Derive [`PtyOptions`] from the config.
     pub fn pty_config(&self) -> PtyOptions {
         let shell = self.terminal.shell.clone().or_else(|| self.shell.clone()).map(Into::into);
-        let working_directory =
-            self.working_directory.clone().or_else(|| self.general.working_directory.clone());
+        let working_directory = self
+            .working_directory
+            .clone()
+            .or_else(|| self.general.working_directory.clone())
+            .map(expand_home)
+            .filter(|path| {
+                // Fall back to the default, since ConPTY can't spawn in an invalid directory.
+                let is_dir = path.is_dir();
+                if !is_dir {
+                    error!(target: LOG_TARGET_CONFIG, "Invalid working directory: {path:?}");
+                }
+                is_dir
+            });
         PtyOptions {
             working_directory,
             shell,

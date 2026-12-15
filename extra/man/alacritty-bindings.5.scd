@@ -436,6 +436,58 @@ configuration. See *alacritty*(5) for full configuration format documentation.
 :  _"Control"_
 :[
 :  _"DecreaseFontSize"_
+|  _"T"_
+:  _"Control|Shift"_
+:[
+:  _"CreateNewTab"_
+|  _"W"_
+:  _"Control|Shift"_
+:[
+:  _"CloseTab"_
+|  _"Tab"_
+:  _"Control"_
+:[
+:  _"SelectNextTab"_
+|  _"Tab"_
+:  _"Control|Shift"_
+:[
+:  _"SelectPreviousTab"_
+|  _"1"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab1"_
+|  _"2"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab2"_
+|  _"3"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab3"_
+|  _"4"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab4"_
+|  _"5"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab5"_
+|  _"6"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab6"_
+|  _"7"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab7"_
+|  _"8"_
+:  _"Control|Alt"_
+:[
+:  _"SelectTab8"_
+|  _"9"_
+:  _"Control|Alt"_
+:[
+:  _"SelectLastTab"_
 
 ## Windows only
 
