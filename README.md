@@ -24,7 +24,7 @@ This fork adds the following to Alacritty:
   the tab title
 - Support for `~` in `general.working_directory` and `--working-directory`
 
-See the [changelog](./CHANGELOG.md) for details. The configuration file is shared
+See the [changelog](./CHANGELOG-ENHANCED.md) for details. The configuration file is shared
 with the official Alacritty.
 
 ## About Alacritty

@@ -23,6 +23,27 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Create release notes
+        run: |
+          version="${GITHUB_REF_NAME#enhanced-v}"
+          upstream="$(sed -n 's/^version = "\(.*\)"/\1/p' alacritty/Cargo.toml | head -n 1)"
+
+          # Use the changelog's section for this version.
+          changes="$(tr -d '\r' < CHANGELOG-ENHANCED.md \
+            | awk -v heading="## $version" '/^## /{ found = $0 == heading; next } found')"
+          if [ -z "$changes" ]; then
+            echo "::error::CHANGELOG-ENHANCED.md has no section for version $version"
+            exit 1
+          fi
+
+          repo="https://github.com/alacritty/alacritty"
+          {
+            echo "$changes"
+            echo
+            echo "---"
+            echo
+            echo "Unofficial fork of [Alacritty]($repo), based on version $upstream. Not affiliated with the Alacritty project."
+          } > release-notes.md
       - name: Test
         run: cargo test --release --workspace
       - name: Build
@@ -41,12 +62,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#enhanced-}"
-          upstream="$(sed -n 's/^version = "\(.*\)"/\1/p' alacritty/Cargo.toml | head -n 1)"
           exe="enhanced-alacritty-${version}-x64.exe"
           cp target/release/alacritty.exe "$exe"
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Enhanced Alacritty for Windows $version" \
-            --notes "Unofficial fork of [Alacritty](https://github.com/alacritty/alacritty), based on version $upstream. Not affiliated with the Alacritty project." \
+            --notes-file release-notes.md \
             "enhanced-alacritty-${version}-x64.msi" "$exe" LICENSE-APACHE LICENSE-MIT
