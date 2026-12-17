@@ -18,20 +18,12 @@ Notable changes to the `alacritty_terminal` crate are documented in its
 ### Added
 
 - macOS window menu and associated key bindings
-- Tabs on Windows, Linux, and BSD, using the existing tab actions and a built-in tab bar
-- `CloseTab` action, bound to `Control|Shift|W` outside of macOS
-- Support for `~` in `general.working_directory` and `--working-directory`
-- Title bar on Windows with a centered title and without an icon
-- `window.tab_close_button` option, to place the close button of hovered tabs on either side
-- PowerShell integration on Windows, using the running command or current directory as title and
-    making `cd` without arguments go to the home directory
 
 ### Fixed
 
 - Spurious "Failed to set new owner of XCB selection" warnings on X11
 - Lacking permissions to launch software sending Apple events
 - Off-by-one in vi mode ParagraphUp action
-- Startup failure on Windows with an invalid `general.working_directory`
 - Unbounded per-cell memory usage for zero-width cells
 - Unbounded Kitty keyboard mode stack size
 - Keyboard and mouse bindings missing from `alacritty msg get-config` output
