@@ -1,10 +1,10 @@
 name: Release
 
-# Upstream tags don't have the `-replay.N` suffix, so pushing them here won't
-# create a release.
+# This fork has its own version numbers. The `enhanced-` prefix keeps its tags
+# apart from the upstream ones, which won't create a release here.
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+-replay.[0-9]+"]
+    tags: ["enhanced-v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: write
@@ -31,11 +31,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          exe="enhanced-alacritty-${GITHUB_REF_NAME}-x64.exe"
+          version="${GITHUB_REF_NAME#enhanced-}"
+          upstream="$(sed -n 's/^version = "\(.*\)"/\1/p' alacritty/Cargo.toml | head -n 1)"
+          exe="enhanced-alacritty-${version}-x64.exe"
           cp target/release/alacritty.exe "$exe"
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --title "Enhanced Alacritty for Windows $GITHUB_REF_NAME" \
-            --notes "Unofficial fork of [Alacritty](https://github.com/alacritty/alacritty). Not affiliated with the Alacritty project." \
+            --title "Enhanced Alacritty for Windows $version" \
+            --notes "Unofficial fork of [Alacritty](https://github.com/alacritty/alacritty), based on version $upstream. Not affiliated with the Alacritty project." \
             "$exe" LICENSE-APACHE LICENSE-MIT
