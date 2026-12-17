@@ -125,7 +125,7 @@ This section documents the *[window]* table of the configuration file.
 	Window decorations.
 
 	*Full*
-		Borders and title bar. On Windows, the title bar contains the tabs.
+		Borders and title bar.
 	*None*
 		Neither borders nor title bar.
 	*Transparent* _(macOS only)_

@@ -1,4 +1,4 @@
-//! Windows title bar which is drawn by Alacritty, to show the tab bar in place of the native one.
+//! Windows title bar which is drawn by Alacritty, since the native one can't center its title.
 //!
 //! Only the top of the native frame is removed. All other borders are kept, so the window's shadow
 //! and resizing it from the outside continue to work. Since clicks on the title bar are reported as
@@ -35,8 +35,8 @@ use crate::renderer::rects::RenderRect;
 /// Window property storing the title bar's state.
 const STATE_PROPERTY: PCWSTR = w!("AlacrittyTitleBar");
 
-/// Minimum height of the title bar in logical pixels.
-const MIN_HEIGHT: f32 = 32.;
+/// Height of the title bar in logical pixels.
+const HEIGHT: f32 = 32.;
 
 /// Width of a caption button in logical pixels.
 const BUTTON_WIDTH: f32 = 46.;
@@ -82,8 +82,6 @@ impl CaptionButton {
 struct Layout {
     /// Height of the title bar.
     height: f32,
-    /// End of the area which behaves like a native title bar, starting at the left edge.
-    caption_end: f32,
     /// Left edge of the first caption button.
     buttons_start: f32,
     button_width: f32,
@@ -97,10 +95,8 @@ impl Layout {
         } else if x >= self.buttons_start {
             let index = ((x - self.buttons_start) / self.button_width) as usize;
             CaptionButton::ALL[index.min(CaptionButton::ALL.len() - 1)].hit_test_code()
-        } else if x < self.caption_end {
-            HTCAPTION
         } else {
-            HTCLIENT
+            HTCAPTION
         }
     }
 }
@@ -159,9 +155,9 @@ impl TitleBar {
         }
     }
 
-    /// Minimum height of the title bar in physical pixels.
-    pub fn min_height(scale_factor: f32) -> f32 {
-        (MIN_HEIGHT * scale_factor).floor()
+    /// Height of the title bar in physical pixels.
+    pub fn height(scale_factor: f32) -> f32 {
+        (HEIGHT * scale_factor).floor()
     }
 
     /// Width of all caption buttons in physical pixels.
@@ -169,14 +165,11 @@ impl TitleBar {
         (BUTTON_WIDTH * scale_factor).floor() * CaptionButton::ALL.len() as f32
     }
 
-    /// Update the areas of the title bar.
-    ///
-    /// Everything before `caption_end` behaves like a native title bar.
-    pub fn set_layout(&self, width: f32, height: f32, caption_end: f32, scale_factor: f32) {
+    /// Update the areas of the title bar for the window's width.
+    pub fn set_layout(&self, width: f32, scale_factor: f32) {
         let buttons_width = Self::buttons_width(scale_factor);
         self.state.layout.set(Layout {
-            height,
-            caption_end,
+            height: Self::height(scale_factor),
             buttons_start: width - buttons_width,
             button_width: buttons_width / CaptionButton::ALL.len() as f32,
         });
@@ -407,11 +400,9 @@ mod tests {
 
     #[test]
     fn hit_test() {
-        let layout =
-            Layout { height: 32., caption_end: 100., buttons_start: 150., button_width: 50. };
+        let layout = Layout { height: 32., buttons_start: 150., button_width: 50. };
         assert_eq!(layout.hit_test(0., 0.), HTCAPTION);
-        assert_eq!(layout.hit_test(99., 31.), HTCAPTION);
-        assert_eq!(layout.hit_test(100., 0.), HTCLIENT);
+        assert_eq!(layout.hit_test(149., 31.), HTCAPTION);
         assert_eq!(layout.hit_test(150., 0.), HTMINBUTTON);
         assert_eq!(layout.hit_test(200., 0.), HTMAXBUTTON);
         assert_eq!(layout.hit_test(299., 31.), HTCLOSE);

@@ -267,38 +267,14 @@ impl Window {
         self.title_bar.as_ref().filter(|_| self.window.fullscreen().is_none())
     }
 
-    /// Whether the tab bar is the window's title bar.
+    /// Height of the title bar drawn by Alacritty in physical pixels.
     #[inline]
-    pub fn has_title_bar(&self) -> bool {
+    pub fn title_bar_height(&self) -> f32 {
         #[cfg(windows)]
-        return self.title_bar().is_some();
-        #[cfg(not(windows))]
-        false
-    }
-
-    /// Minimum height of the tab bar, if it is the window's title bar.
-    #[inline]
-    pub fn min_tab_bar_height(&self) -> f32 {
-        #[cfg(windows)]
-        if self.has_title_bar() {
-            return TitleBar::min_height(self.scale_factor as f32);
+        if self.title_bar().is_some() {
+            return TitleBar::height(self.scale_factor as f32);
         }
         0.
-    }
-
-    /// Width of the window's buttons at the end of the tab bar.
-    #[inline]
-    pub fn title_bar_buttons_width(&self) -> f32 {
-        #[cfg(windows)]
-        if self.has_title_bar() {
-            return TitleBar::buttons_width(self.scale_factor as f32);
-        }
-        0.
-    }
-
-    /// Move the window with the mouse, until the pressed button is released.
-    pub fn drag(&self) {
-        let _ = self.window.drag_window();
     }
 
     /// Set the window title.
