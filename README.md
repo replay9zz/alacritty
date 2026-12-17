@@ -58,12 +58,17 @@ You can find an overview over the features available in Alacritty [here](./docs/
 
 ## Installation
 
-Download the latest `enhanced-alacritty-<version>-x64.exe` from the
-[GitHub releases page](https://github.com/replay9zz/alacritty/releases) and run
-it. No installation is required. To update, replace it with a newer version.
+Download one of these files from the
+[GitHub releases page](https://github.com/replay9zz/alacritty/releases):
 
-The executable isn't signed, so Windows may show a SmartScreen warning when it is
-first started.
+- `enhanced-alacritty-<version>-x64.msi` installs it to `Program Files`, and adds
+  it to the start menu, the `PATH`, and the context menu of folders. To update,
+  run the installer of a newer version. The official Alacritty can stay installed
+- `enhanced-alacritty-<version>-x64.exe` runs without being installed. To update,
+  replace it with a newer version
+
+The files aren't signed, so Windows may show a SmartScreen warning when they are
+first opened.
 
 On other platforms, build it from source by following the
 [instructions](INSTALL.md). Package managers install the official Alacritty,
