@@ -1,4 +1,6 @@
-//! Layout of the tab bar shown above the terminal when a window has multiple tabs.
+//! Layout of the tab bar shown above the terminal.
+//!
+//! It is only visible with multiple tabs, unless it is also the window's title bar.
 
 use std::cmp;
 use std::ops::Range;
@@ -60,17 +62,30 @@ pub struct TabBar {
     active: usize,
     close_button: TabCloseButton,
     hovered: Option<TabBarElement>,
+    is_title_bar: bool,
 }
 
 impl TabBar {
     pub fn new(titles: Vec<String>, active: usize, close_button: TabCloseButton) -> Self {
-        Self { titles, active, close_button, hovered: None }
+        Self { titles, active, close_button, hovered: None, is_title_bar: false }
+    }
+
+    /// Set whether the tab bar is the window's title bar, which makes it always visible.
+    #[inline]
+    pub fn set_title_bar(&mut self, is_title_bar: bool) {
+        self.is_title_bar = is_title_bar;
+    }
+
+    /// Whether there is only a single tab, which is used as the window's title.
+    #[inline]
+    pub fn has_single_tab(&self) -> bool {
+        self.titles.len() == 1
     }
 
     /// Whether the tab bar should be shown.
     #[inline]
     pub fn is_visible(&self) -> bool {
-        self.titles.len() > 1
+        self.is_title_bar || self.titles.len() > 1
     }
 
     /// Element below the mouse cursor.
@@ -109,12 +124,15 @@ impl TabBar {
     }
 
     /// Visible segments of the tab bar, from left to right.
-    pub fn segments(&self, columns: usize) -> Vec<Segment> {
+    ///
+    /// The title of a single tab is centered inside of `window_columns`, which includes the space
+    /// after the tab bar's own `columns`.
+    pub fn segments(&self, columns: usize, window_columns: usize) -> Vec<Segment> {
         let mut segments: Vec<_> = self
             .tabs(columns)
             .zip(&self.titles)
             .enumerate()
-            .map(|(index, (tab, title))| self.tab_segment(index, tab, title))
+            .map(|(index, (tab, title))| self.tab_segment(index, tab, title, window_columns))
             .collect();
 
         if let Some(columns) = Self::new_tab_button(self.titles.len(), columns) {
@@ -155,14 +173,21 @@ impl TabBar {
     /// Columns of a tab's close button, if there is enough space for it.
     fn close_button_columns(&self, tab: &Range<usize>) -> Option<Range<usize>> {
         match self.close_button {
-            _ if tab.len() < MIN_CLOSE_BUTTON_WIDTH => None,
+            // Closing the only tab is the same as closing the window.
+            _ if self.has_single_tab() || tab.len() < MIN_CLOSE_BUTTON_WIDTH => None,
             TabCloseButton::Left => Some(tab.start..tab.start + BUTTON_WIDTH),
             TabCloseButton::Right => Some(tab.end - BUTTON_WIDTH..tab.end),
         }
     }
 
     /// Segment for a single tab, with its title centered.
-    fn tab_segment(&self, index: usize, columns: Range<usize>, title: &str) -> Segment {
+    fn tab_segment(
+        &self,
+        index: usize,
+        columns: Range<usize>,
+        title: &str,
+        window_columns: usize,
+    ) -> Segment {
         let is_hovered = self.is_tab_hovered(index);
         let close_button = self.close_button_columns(&columns);
 
@@ -185,9 +210,18 @@ impl TabBar {
             StrShortener::new(&title, max_width, ShortenDirection::Right, Some(SHORTENER))
                 .collect();
         let label_width = label.chars().count();
+        let spare_width = max_width.saturating_sub(label_width);
+
+        // Center a single tab's title inside the window, as far as the tab's width allows it.
+        let label_offset = if self.has_single_tab() {
+            let centered = window_columns.saturating_sub(label_width) / 2;
+            centered.saturating_sub(margin).min(spare_width)
+        } else {
+            spare_width / 2
+        };
 
         Segment {
-            label_column: columns.start + margin + max_width.saturating_sub(label_width) / 2,
+            label_column: columns.start + margin + label_offset,
             label,
             close_button: close_button
                 .filter(|_| is_hovered)
@@ -216,6 +250,30 @@ mod tests {
         assert!(!TabBar::default().is_visible());
         assert!(!tab_bar(&["a"]).is_visible());
         assert!(tab_bar(&["a", "b"]).is_visible());
+    }
+
+    #[test]
+    fn title_bar_is_always_visible() {
+        let mut tab_bar = tab_bar(&["a"]);
+        tab_bar.set_title_bar(true);
+        assert!(tab_bar.is_visible());
+    }
+
+    #[test]
+    fn single_tab() {
+        // The title is centered in the window, rather than the tab.
+        let segments = tab_bar(&["ab"]).segments(33, 40);
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].columns, 0..30);
+        assert_eq!(segments[0].label_column, 19);
+
+        // Long titles are moved to the left, to stay inside the tab.
+        let title = "a".repeat(26);
+        assert_eq!(tab_bar(&[&title]).segments(33, 40)[0].label_column, 3);
+
+        // There is no close button.
+        assert_eq!(tab_bar(&["ab"]).element_at(1, 33), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar(&["ab"]).element_at(29, 33), Some(TabBarElement::Tab(0)));
     }
 
     #[test]
@@ -254,14 +312,14 @@ mod tests {
         let mut tab_bar = tab_bar(&["a", "b"]);
         tab_bar.set_hovered(Some(TabBarElement::Tab(0)));
         assert_eq!(tab_bar.element_at(8, 21), Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.segments(21)[0].close_button, None);
+        assert_eq!(tab_bar.segments(21, 21)[0].close_button, None);
     }
 
     #[test]
     fn segments_fill_all_columns() {
         for count in 2..12 {
             for columns in count + BUTTON_WIDTH..100 {
-                let segments = tab_bar(&vec!["title"; count]).segments(columns);
+                let segments = tab_bar(&vec!["title"; count]).segments(columns, columns);
                 assert_eq!(segments.len(), count + 1);
 
                 let mut end = 0;
@@ -281,12 +339,12 @@ mod tests {
     #[test]
     fn close_button_only_visible_while_hovered() {
         let mut tab_bar = tab_bar(&["a", "b"]);
-        assert!(tab_bar.segments(23).iter().all(|segment| segment.close_button.is_none()));
-        let label_column = tab_bar.segments(23)[1].label_column;
+        assert!(tab_bar.segments(23, 23).iter().all(|segment| segment.close_button.is_none()));
+        let label_column = tab_bar.segments(23, 23)[1].label_column;
 
         for element in [TabBarElement::Tab(1), TabBarElement::CloseButton(1)] {
             tab_bar.set_hovered(Some(element));
-            let segments = tab_bar.segments(23);
+            let segments = tab_bar.segments(23, 23);
             assert_eq!(segments[0].close_button, None);
             assert_eq!(segments[1].close_button, Some(18));
             assert!(segments[1].is_hovered);
@@ -299,7 +357,7 @@ mod tests {
     #[test]
     fn centered_labels() {
         let tab_bar = tab_bar(&["ab", "a very long title", "日本語のタイトル", "e\u{301}\t"]);
-        let segments = tab_bar.segments(51);
+        let segments = tab_bar.segments(51, 51);
 
         // Each tab is 12 columns wide, with 6 columns for the label.
         let label = |i: usize| (segments[i].label_column, segments[i].label.as_str());
@@ -319,7 +377,7 @@ mod tests {
     #[test]
     fn more_tabs_than_columns() {
         let tab_bar = tab_bar(&["a"; 10]);
-        assert_eq!(tab_bar.segments(5).len(), 5);
+        assert_eq!(tab_bar.segments(5, 5).len(), 5);
         assert_eq!(tab_bar.element_at(4, 5), Some(TabBarElement::Tab(4)));
         assert_eq!(tab_bar.element_at(5, 5), None);
     }

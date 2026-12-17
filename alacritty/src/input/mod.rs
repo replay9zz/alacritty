@@ -1029,6 +1029,9 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
                 self.ctx.mouse_mut().tab_bar_pressed = true;
                 return;
             }
+
+            // The release is missing if Windows handled it while the window was dragged.
+            self.ctx.mouse_mut().tab_bar_pressed = false;
         } else if mem::take(&mut self.ctx.mouse_mut().tab_bar_pressed) {
             return;
         }
@@ -1099,6 +1102,11 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         match (button, element) {
             (MouseButton::Left, Some(TabBarElement::Tab(index))) => {
                 self.ctx.select_tab(TabSelection::Index(index));
+
+                // Allow moving the window, since there is no other title bar.
+                if self.ctx.window().has_title_bar() {
+                    self.ctx.window().drag();
+                }
             },
             (MouseButton::Left, Some(TabBarElement::NewTabButton)) => self.ctx.create_new_tab(),
             (MouseButton::Left, Some(TabBarElement::CloseButton(index)))

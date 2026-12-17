@@ -51,6 +51,8 @@ use crate::display::damage::{DamageTracker, damage_y_to_viewport_y};
 use crate::display::hint::{HintMatch, HintState};
 use crate::display::meter::Meter;
 use crate::display::tab_bar::{CLOSE_BUTTON_LABEL, Segment, TabBar, TabBarElement};
+#[cfg(windows)]
+use crate::display::title_bar::ButtonColors;
 use crate::display::window::Window;
 use crate::event::{Event, EventType, Mouse, SearchState};
 use crate::message_bar::{MessageBuffer, MessageType};
@@ -64,6 +66,8 @@ pub mod content;
 pub mod cursor;
 pub mod hint;
 pub mod tab_bar;
+#[cfg(windows)]
+pub mod title_bar;
 pub mod window;
 
 mod bell;
@@ -287,14 +291,14 @@ impl SizeInfo<f32> {
 
     /// Move the terminal grid down, to make space for the tab bar.
     #[inline]
-    pub fn reserve_tab_bar(&mut self) {
+    pub fn reserve_tab_bar(&mut self, min_height: f32) {
         let available_lines = |size: &Self| {
             let height = size.height - size.padding_y - size.padding_bottom();
             (height / size.cell_height) as usize
         };
 
         let old_lines = available_lines(self);
-        self.tab_bar_height = (self.cell_height * TAB_BAR_LINES).floor();
+        self.tab_bar_height = tab_bar_height(self.cell_height, min_height);
         self.padding_y += self.tab_bar_height;
         self.reserve_lines(old_lines - available_lines(self));
     }
@@ -473,7 +477,10 @@ impl Display {
 
         // Resize the window to account for the user configured size.
         if let Some(dimensions) = config.window.dimensions() {
-            let size = window_size(config, dimensions, cell_width, cell_height, scale_factor);
+            let mut size = window_size(config, dimensions, cell_width, cell_height, scale_factor);
+            if window.has_title_bar() {
+                size.height += tab_bar_height(cell_height, window.min_tab_bar_height()) as u32;
+            }
             window.request_inner_size(size);
         }
 
@@ -500,7 +507,7 @@ impl Display {
         let viewport_size = window.inner_size();
 
         // Create new size with at least one column and row.
-        let size_info = SizeInfo::new(
+        let mut size_info = SizeInfo::new(
             viewport_size.width as f32,
             viewport_size.height as f32,
             cell_width,
@@ -509,6 +516,13 @@ impl Display {
             padding.1,
             config.window.dynamic_padding && config.window.dimensions().is_none(),
         );
+
+        // Show the title bar from the start, to avoid resizing the PTY right after startup.
+        let mut tab_bar = TabBar::default();
+        tab_bar.set_title_bar(window.has_title_bar());
+        if tab_bar.is_visible() {
+            size_info.reserve_tab_bar(window.min_tab_bar_height());
+        }
 
         info!("Cell size: {cell_width} x {cell_height}");
         info!("Padding: {} x {}", size_info.padding_x(), size_info.padding_y());
@@ -580,6 +594,7 @@ impl Display {
             hint_state,
             size_info,
             font_size,
+            tab_bar,
             window,
             pending_renderer_update: Default::default(),
             vi_highlighted_hint_age: Default::default(),
@@ -589,7 +604,6 @@ impl Display {
             hint_mouse_point: Default::default(),
             pending_update: Default::default(),
             cursor_hidden: Default::default(),
-            tab_bar: Default::default(),
             meter: Default::default(),
             ime: Default::default(),
         })
@@ -752,8 +766,10 @@ impl Display {
             config.window.dynamic_padding,
         );
 
+        // The title bar is hidden while the window is fullscreen.
+        self.tab_bar.set_title_bar(self.window.has_title_bar());
         if self.tab_bar.is_visible() {
-            new_size.reserve_tab_bar();
+            new_size.reserve_tab_bar(self.window.min_tab_bar_height());
         }
 
         // Update number of column/lines in the viewport.
@@ -1415,28 +1431,65 @@ impl Display {
         );
     }
 
+    /// Number of columns available to the tab bar, which excludes the window's buttons.
+    fn tab_bar_columns(&self) -> usize {
+        let size_info = &self.size_info;
+        let buttons_width = self.window.title_bar_buttons_width();
+        if buttons_width == 0. {
+            return size_info.columns();
+        }
+
+        let width = size_info.width() - buttons_width - size_info.padding_x();
+        cmp::min((width / size_info.cell_width()).max(1.) as usize, size_info.columns())
+    }
+
     /// Add the backgrounds and separators of the tab bar.
     fn push_tab_bar_rects(&self, config: &UiConfig, rects: &mut Vec<RenderRect>) {
         let size_info = &self.size_info;
         let (width, height) = (size_info.width(), size_info.padding_y());
+        let tabs_width = width - self.window.title_bar_buttons_width();
+        let tabs_columns = self.tab_bar_columns();
         let separator_color = Self::tab_bar_color(config, TAB_BAR_SEPARATOR_CONTRAST);
         let separator_size = (self.window.scale_factor as f32).round().max(1.);
 
-        for segment in self.tab_bar.segments(size_info.columns()) {
+        #[cfg(windows)]
+        let mut caption_end = 0.;
+
+        for segment in self.tab_bar.segments(tabs_columns, size_info.columns()) {
             // Extend the outermost segments to the edges of the window.
             let x = |column| match column {
                 0 => 0.,
-                column if column == size_info.columns() => width,
+                column if column == tabs_columns => tabs_width,
                 column => size_info.padding_x() + column as f32 * size_info.cell_width(),
             };
             let (start, end) = (x(segment.columns.start), x(segment.columns.end));
 
-            let bg = Self::tab_background(config, &segment);
+            let bg = self.tab_background(config, &segment);
             rects.push(RenderRect::new(start, 0., end - start, height, bg, 1.));
 
             if segment.columns.start != 0 {
                 rects.push(RenderRect::new(start, 0., separator_size, height, separator_color, 1.));
             }
+
+            // A single tab can't be selected or closed, so it is only used to move the window.
+            #[cfg(windows)]
+            if self.tab_bar.has_single_tab() && segment.is_active {
+                caption_end = end;
+            }
+        }
+
+        // Draw the window's buttons.
+        #[cfg(windows)]
+        if let Some(title_bar) = self.window.title_bar() {
+            let scale_factor = self.window.scale_factor as f32;
+            title_bar.set_layout(width, height, caption_end, scale_factor);
+
+            let colors = ButtonColors {
+                background: Self::tab_bar_color(config, TAB_BAR_CONTRAST),
+                hover_background: Self::tab_bar_color(config, TAB_BAR_ACTIVE_CONTRAST),
+                foreground: config.colors.primary.foreground,
+            };
+            title_bar.push_button_rects(scale_factor, &colors, rects);
         }
 
         // Separate the tab bar from the terminal.
@@ -1445,8 +1498,8 @@ impl Display {
     }
 
     /// Background color of a tab bar segment.
-    fn tab_background(config: &UiConfig, segment: &Segment) -> Rgb {
-        let contrast = if segment.is_active {
+    fn tab_background(&self, config: &UiConfig, segment: &Segment) -> Rgb {
+        let contrast = if segment.is_active && !self.tab_bar.has_single_tab() {
             TAB_BAR_ACTIVE_CONTRAST
         } else if segment.is_hovered {
             TAB_BAR_HOVER_CONTRAST
@@ -1465,7 +1518,8 @@ impl Display {
     /// Get the tab bar element at the specified window coordinates.
     pub fn tab_bar_element(&self, x: usize, y: usize) -> Option<TabBarElement> {
         let column = self.size_info.tab_bar_column(x, y)?;
-        self.tab_bar.element_at(column, self.size_info.columns())
+        let columns = self.tab_bar_columns();
+        self.tab_bar.element_at(cmp::min(column, columns - 1), columns)
     }
 
     /// Draw the labels of the tab bar.
@@ -1481,8 +1535,8 @@ impl Display {
         let inactive_fg = Self::tab_bar_color(config, TAB_BAR_INACTIVE_TEXT_CONTRAST);
         let hovered = self.tab_bar.hovered();
 
-        for segment in self.tab_bar.segments(size_info.columns()) {
-            let bg = Self::tab_background(config, &segment);
+        for segment in self.tab_bar.segments(self.tab_bar_columns(), size_info.columns()) {
+            let bg = self.tab_background(config, &segment);
             let is_hovered_button =
                 segment.is_hovered && hovered == Some(TabBarElement::NewTabButton);
             let fg = if segment.is_active || is_hovered_button { active_fg } else { inactive_fg };
@@ -1811,6 +1865,11 @@ fn window_size(
     PhysicalSize::new(width as u32, height as u32)
 }
 
+/// Height of the tab bar, without the vertical padding.
+fn tab_bar_height(cell_height: f32, min_height: f32) -> f32 {
+    (cell_height * TAB_BAR_LINES).floor().max(min_height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1819,7 +1878,7 @@ mod tests {
     fn tab_bar_reserves_lines() {
         // Without spare pixels, the tab bar takes up two lines.
         let mut size = SizeInfo::new(100., 200., 10., 20., 0., 0., false);
-        size.reserve_tab_bar();
+        size.reserve_tab_bar(0.);
         assert_eq!(size.screen_lines(), 8);
         assert_eq!(size.padding_y(), 30.);
         assert_eq!(size.padding_bottom(), 0.);
@@ -1827,7 +1886,7 @@ mod tests {
         // Spare pixels below the grid are used for the tab bar.
         let mut size = SizeInfo::new(100., 222., 10., 20., 5., 5., false);
         size.reserve_lines(1);
-        size.reserve_tab_bar();
+        size.reserve_tab_bar(0.);
         assert_eq!(size.screen_lines(), 8);
         assert_eq!(size.padding_y(), 35.);
         assert_eq!(size.padding_bottom(), 5.);
@@ -1838,7 +1897,7 @@ mod tests {
         let mut size = SizeInfo::new(110., 200., 10., 20., 5., 0., false);
         assert_eq!(size.tab_bar_column(0, 0), None);
 
-        size.reserve_tab_bar();
+        size.reserve_tab_bar(0.);
         assert_eq!(size.tab_bar_column(0, 0), Some(0));
         assert_eq!(size.tab_bar_column(15, 29), Some(1));
         assert_eq!(size.tab_bar_column(109, 0), Some(9));

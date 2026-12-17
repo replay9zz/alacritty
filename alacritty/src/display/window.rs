@@ -45,6 +45,8 @@ use crate::cli::WindowOptions;
 use crate::config::UiConfig;
 use crate::config::window::{Decorations, Identity, WindowConfig};
 use crate::display::SizeInfo;
+#[cfg(windows)]
+use crate::display::title_bar::TitleBar;
 
 /// Window icon for `_NET_WM_ICON` property.
 #[cfg(all(feature = "x11", not(any(target_os = "macos", windows))))]
@@ -119,6 +121,10 @@ pub struct Window {
     current_mouse_cursor: CursorIcon,
     mouse_visible: bool,
     ime_inhibitor: ImeInhibitor,
+
+    /// Title bar drawn by Alacritty, in place of the native one.
+    #[cfg(windows)]
+    title_bar: Option<TitleBar>,
 }
 
 impl Window {
@@ -200,7 +206,17 @@ impl Window {
         log::info!("Window scale factor: {scale_factor}");
         let is_x11 = matches!(window.window_handle().unwrap().as_raw(), RawWindowHandle::Xlib(_));
 
+        #[cfg(windows)]
+        let title_bar = match window.window_handle().unwrap().as_raw() {
+            RawWindowHandle::Win32(handle) if config.window.decorations != Decorations::None => {
+                TitleBar::new(handle.hwnd.get() as _)
+            },
+            _ => None,
+        };
+
         Ok(Self {
+            #[cfg(windows)]
+            title_bar,
             requested_redraw: false,
             title: identity.title,
             current_mouse_cursor,
@@ -220,6 +236,12 @@ impl Window {
 
     #[inline]
     pub fn request_inner_size(&self, size: PhysicalSize<u32>) {
+        #[cfg(windows)]
+        if let Some(title_bar) = self.title_bar() {
+            title_bar.request_inner_size(size.width, size.height);
+            return;
+        }
+
         let _ = self.window.request_inner_size(size);
     }
 
@@ -237,6 +259,46 @@ impl Window {
     #[inline]
     pub fn focus_window(&self) {
         self.window.focus_window();
+    }
+
+    /// Title bar drawn by Alacritty, unless the window is fullscreen.
+    #[cfg(windows)]
+    pub fn title_bar(&self) -> Option<&TitleBar> {
+        self.title_bar.as_ref().filter(|_| self.window.fullscreen().is_none())
+    }
+
+    /// Whether the tab bar is the window's title bar.
+    #[inline]
+    pub fn has_title_bar(&self) -> bool {
+        #[cfg(windows)]
+        return self.title_bar().is_some();
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// Minimum height of the tab bar, if it is the window's title bar.
+    #[inline]
+    pub fn min_tab_bar_height(&self) -> f32 {
+        #[cfg(windows)]
+        if self.has_title_bar() {
+            return TitleBar::min_height(self.scale_factor as f32);
+        }
+        0.
+    }
+
+    /// Width of the window's buttons at the end of the tab bar.
+    #[inline]
+    pub fn title_bar_buttons_width(&self) -> f32 {
+        #[cfg(windows)]
+        if self.has_title_bar() {
+            return TitleBar::buttons_width(self.scale_factor as f32);
+        }
+        0.
+    }
+
+    /// Move the window with the mouse, until the pressed button is released.
+    pub fn drag(&self) {
+        let _ = self.window.drag_window();
     }
 
     /// Set the window title.

@@ -202,7 +202,7 @@ impl WindowContext {
         // Account for the tab bar showing up, to avoid resizing the PTY right after startup.
         let mut size_info = self.display.size_info;
         if !self.display.tab_bar.is_visible() {
-            size_info.reserve_tab_bar();
+            size_info.reserve_tab_bar(self.display.window.min_tab_bar_height());
         }
 
         let title = self.config.window.identity.title.clone();
@@ -308,8 +308,10 @@ impl WindowContext {
 
     /// Synchronize the displayed tab bar with this window's tabs.
     fn update_tab_bar(&mut self) {
+        let is_title_bar = self.display.window.has_title_bar();
+
         // Avoid unnecessary allocations if there's no tab bar.
-        if self.tabs.len() == 1 {
+        if self.tabs.len() == 1 && !is_title_bar {
             self.display.tab_bar = TabBar::default();
             return;
         }
@@ -320,6 +322,7 @@ impl WindowContext {
         });
         let close_button = self.config.window.tab_close_button;
         self.display.tab_bar = TabBar::new(titles.collect(), self.active_tab, close_button);
+        self.display.tab_bar.set_title_bar(is_title_bar);
 
         // Always recompute the hovered element, since tabs can move below a resting mouse cursor.
         if self.mouse.inside_window {
