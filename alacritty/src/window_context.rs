@@ -320,6 +320,12 @@ impl WindowContext {
         });
         let close_button = self.config.window.tab_close_button;
         self.display.tab_bar = TabBar::new(titles.collect(), self.active_tab, close_button);
+
+        // Always recompute the hovered element, since tabs can move below a resting mouse cursor.
+        if self.mouse.inside_window {
+            let hovered = self.display.tab_bar_element(self.mouse.x, self.mouse.y);
+            self.display.tab_bar.set_hovered(hovered);
+        }
     }
 
     /// ID of the active tab.

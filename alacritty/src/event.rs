@@ -1903,6 +1903,8 @@ pub struct Mouse {
     pub block_hint_launcher: bool,
     pub hint_highlight_dirty: bool,
     pub inside_text_area: bool,
+    /// Whether the mouse cursor is inside the window.
+    pub inside_window: bool,
     /// Whether the last mouse press was inside the tab bar.
     pub tab_bar_pressed: bool,
     pub x: usize,
@@ -1922,6 +1924,7 @@ impl Default for Mouse {
             hint_highlight_dirty: Default::default(),
             block_hint_launcher: Default::default(),
             inside_text_area: Default::default(),
+            inside_window: Default::default(),
             tab_bar_pressed: Default::default(),
             accumulated_scroll: Default::default(),
             x: Default::default(),
@@ -1997,14 +2000,14 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     TerminalEvent::Title(title) => {
                         if !self.ctx.preserve_title && self.ctx.config.window.dynamic_title {
                             self.ctx.window().set_title(title);
-                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
+                            *self.ctx.dirty |= self.ctx.display.shows_title();
                         }
                     },
                     TerminalEvent::ResetTitle => {
                         let window_config = &self.ctx.config.window;
                         if !self.ctx.preserve_title && window_config.dynamic_title {
                             self.ctx.display.window.set_title(window_config.identity.title.clone());
-                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
+                            *self.ctx.dirty |= self.ctx.display.shows_title();
                         }
                     },
                     TerminalEvent::Bell => {
@@ -2141,8 +2144,11 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     },
                     WindowEvent::CursorLeft { .. } => {
                         self.ctx.mouse.inside_text_area = false;
+                        self.ctx.mouse.inside_window = false;
 
-                        if self.ctx.display().highlighted_hint.is_some() {
+                        let display = self.ctx.display();
+                        if display.highlighted_hint.is_some() || display.tab_bar.hovered().is_some()
+                        {
                             *self.ctx.dirty = true;
                         }
                     },

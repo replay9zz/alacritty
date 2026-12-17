@@ -499,6 +499,13 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
         let y = y.clamp(0, size_info.height() as i32 - 1) as usize;
         self.ctx.mouse_mut().x = x;
         self.ctx.mouse_mut().y = y;
+        self.ctx.mouse_mut().inside_window = true;
+
+        // Redraw the tab bar when a different element is hovered.
+        let display = self.ctx.display();
+        if display.tab_bar_element(x, y) != display.tab_bar.hovered() {
+            self.ctx.mark_dirty();
+        }
 
         let inside_text_area = size_info.contains_point(x, y);
         let cell_side = self.cell_side(x);
@@ -1076,18 +1083,23 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
     ///
     /// This returns `false` if the mouse is outside of the tab bar.
     fn on_tab_bar_press(&mut self, button: MouseButton) -> bool {
-        let column = match self.tab_bar_column() {
-            Some(column) => column,
-            None => return false,
-        };
+        if self.tab_bar_column().is_none() {
+            return false;
+        }
 
-        let columns = self.ctx.size_info().columns();
-        let element = self.ctx.display().tab_bar.element_at(column, columns);
+        let (x, y) = (self.ctx.mouse().x, self.ctx.mouse().y);
+        let display = self.ctx.display();
+        let element = match display.tab_bar_element(x, y) {
+            // Ignore close buttons which aren't visible yet, like when using a touchscreen.
+            Some(TabBarElement::CloseButton(index)) if !display.tab_bar.is_tab_hovered(index) => {
+                Some(TabBarElement::Tab(index))
+            },
+            element => element,
+        };
         match (button, element) {
             (MouseButton::Left, Some(TabBarElement::Tab(index))) => {
                 self.ctx.select_tab(TabSelection::Index(index));
             },
-            (MouseButton::Left, Some(TabBarElement::NewTabButton)) => self.ctx.create_new_tab(),
             (MouseButton::Left, Some(TabBarElement::CloseButton(index)))
             | (
                 MouseButton::Middle,
