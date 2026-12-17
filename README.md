@@ -2,14 +2,31 @@
     <img width="200" alt="Alacritty Logo" src="https://raw.githubusercontent.com/alacritty/alacritty/master/extra/logo/compat/alacritty-term%2Bscanlines.png">
 </p>
 
-<h1 align="center">Alacritty - A fast, cross-platform, OpenGL terminal emulator</h1>
+<h1 align="center">Enhanced Alacritty for Windows</h1>
+
+<p align="center">
+  Unofficial fork of <a href="https://github.com/alacritty/alacritty">Alacritty</a>.
+  Not affiliated with the Alacritty project.
+</p>
 
 <p align="center">
   <img alt="Alacritty - A fast, cross-platform, OpenGL terminal emulator"
        src="https://raw.githubusercontent.com/alacritty/alacritty/master/extra/promo/alacritty-readme.png">
 </p>
 
-## About
+## About this fork
+
+This fork adds the following to Alacritty:
+
+- Tabs on Windows, Linux, and BSD, with a built-in tab bar
+- PowerShell integration, showing the running command or current directory as
+  the tab title
+- Support for `~` in `general.working_directory` and `--working-directory`
+
+See the [changelog](./CHANGELOG.md) for details. The configuration file is shared
+with the official Alacritty.
+
+## About Alacritty
 
 Alacritty is a modern terminal emulator that comes with sensible defaults, but
 allows for extensive [configuration](#configuration). By integrating with other
@@ -21,7 +38,8 @@ The software is considered to be at a **beta** level of readiness; there are
 a few missing features and bugs to be fixed, but it is already used by many as
 a daily driver.
 
-Precompiled binaries are available from the [GitHub releases page](https://github.com/alacritty/alacritty/releases).
+Precompiled Windows binaries of this fork are available from the
+[GitHub releases page](https://github.com/replay9zz/alacritty/releases).
 
 Join [`#alacritty`] on libera.chat if you have questions or looking for a quick help.
 
@@ -39,14 +57,16 @@ You can find an overview over the features available in Alacritty [here](./docs/
 
 ## Installation
 
-Alacritty can be installed by using various package managers on Linux, BSD,
-macOS and Windows.
+Download the latest `enhanced-alacritty-<version>-x64.exe` from the
+[GitHub releases page](https://github.com/replay9zz/alacritty/releases) and run
+it. No installation is required. To update, replace it with a newer version.
 
-Prebuilt binaries for macOS and Windows can also be downloaded from the
-[GitHub releases page](https://github.com/alacritty/alacritty/releases).
+The executable isn't signed, so Windows may show a SmartScreen warning when it is
+first started.
 
-For everyone else, the detailed instructions to install Alacritty can be found
-[here](INSTALL.md).
+On other platforms, build it from source by following the
+[instructions](INSTALL.md). Package managers install the official Alacritty,
+without the changes from this fork.
 
 ### Requirements
 
@@ -101,7 +121,7 @@ usecases.
 
 Alacritty has many great features, but not every feature from every other
 terminal. This could be for a number of reasons, but sometimes it's just not a
-good fit for Alacritty. This means you won't find things like tabs or splits
+good fit for Alacritty. This means you won't find things like splits
 (which are best left to a window manager or [terminal multiplexer][tmux]) nor
 niceties like a GUI config editor.
 
