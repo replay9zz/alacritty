@@ -184,6 +184,12 @@ impl Rgb {
     pub fn as_tuple(self) -> (u8, u8, u8) {
         (self.0.r, self.0.g, self.0.b)
     }
+
+    /// Blend with another color, where a `ratio` of `1.0` results in `other`.
+    #[inline]
+    pub fn mix(self, other: Rgb, ratio: f32) -> Self {
+        self * (1. - ratio) + other * ratio
+    }
 }
 
 impl From<VteRgb> for Rgb {

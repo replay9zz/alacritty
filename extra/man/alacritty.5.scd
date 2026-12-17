@@ -192,7 +192,8 @@ This section documents the *[window]* table of the configuration file.
 
 *tab_close_button* = _"Left"_ | _"Right"_ # _(Windows/Linux/BSD only)_
 
-	Side of the tabs on which their close button is placed.
+	Side of the tabs on which their close button is placed. The button is only
+	visible while the mouse is above the tab.
 
 	Default: _"Left"_
 
