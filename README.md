@@ -19,6 +19,7 @@
 This fork adds the following to Alacritty:
 
 - Tabs on Windows, Linux, and BSD, with a built-in tab bar
+- A centered title on Windows, inside of the native title bar
 - PowerShell integration, showing the running command or current directory as
   the tab title
 - Support for `~` in `general.working_directory` and `--working-directory`
