@@ -1,8 +1,9 @@
-//! Windows title bar which is drawn by Alacritty, since the native one can't center its title.
+//! Windows title bar with a title drawn by Alacritty, since the native one can't be centered.
 //!
-//! Only the top of the native frame is removed. All other borders are kept, so the window's shadow
-//! and resizing it from the outside continue to work. Since clicks on the title bar are reported as
-//! such to Windows, dragging, snapping, and the system menu are handled natively.
+//! The client area is extended to the top of the window, while the native frame is extended into it
+//! by the same amount. Windows then draws the background and buttons of the title bar below all
+//! transparent pixels, so they always match other windows. It also handles clicks on the title bar,
+//! like for dragging, snapping, and the system menu.
 
 use std::cell::Cell;
 use std::mem;
@@ -10,111 +11,38 @@ use std::ptr;
 use std::rc::Rc;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow, ScreenToClient};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmDefWindowProc, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
+};
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
-};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetPropW,
     GetWindowLongPtrW, GetWindowRect, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-    HTTOP, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, RemovePropW, SC_CLOSE, SC_MAXIMIZE,
-    SC_MINIMIZE, SC_RESTORE, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetPropW, SetWindowLongPtrW, SetWindowPos, WINDOWPOS,
-    WM_DPICHANGED, WM_MOUSEMOVE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND,
-    WM_WINDOWPOSCHANGING, WNDPROC, WS_CAPTION,
+    HTTOP, IsZoomed, NCCALCSIZE_PARAMS, RemovePropW, SM_CXPADDEDBORDER, SM_CYCAPTION,
+    SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetPropW, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_DPICHANGED, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_WINDOWPOSCHANGING, WNDPROC, WS_CAPTION,
 };
 use windows_sys::core::{PCWSTR, w};
-
-use crate::display::color::Rgb;
-use crate::renderer::rects::RenderRect;
 
 /// Window property storing the title bar's state.
 const STATE_PROPERTY: PCWSTR = w!("AlacrittyTitleBar");
 
-/// Height of the title bar in logical pixels.
-const HEIGHT: f32 = 32.;
-
-/// Width of a caption button in logical pixels.
-const BUTTON_WIDTH: f32 = 46.;
-
-/// Size of a caption button's icon in logical pixels.
-const ICON_SIZE: f32 = 10.;
-
-/// Background of the close button while the mouse is above it.
-const CLOSE_BUTTON_HOVER_COLOR: Rgb = Rgb::new(0xc4, 0x2b, 0x1c);
-
-/// Foreground of the close button while the mouse is above it.
-const CLOSE_BUTTON_HOVER_ICON_COLOR: Rgb = Rgb::new(0xff, 0xff, 0xff);
+/// Width of all native buttons in logical pixels.
+const BUTTONS_WIDTH: f32 = 138.;
 
 const EMPTY_RECT: RECT = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-
-/// Button for controlling the window.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum CaptionButton {
-    Minimize,
-    Maximize,
-    Close,
-}
-
-impl CaptionButton {
-    /// All buttons, from left to right.
-    const ALL: [Self; 3] = [Self::Minimize, Self::Maximize, Self::Close];
-
-    fn hit_test_code(self) -> u32 {
-        match self {
-            Self::Minimize => HTMINBUTTON,
-            Self::Maximize => HTMAXBUTTON,
-            Self::Close => HTCLOSE,
-        }
-    }
-
-    fn from_hit_test_code(code: WPARAM) -> Option<Self> {
-        Self::ALL.into_iter().find(|button| button.hit_test_code() as WPARAM == code)
-    }
-}
-
-/// Areas of the title bar in physical pixels.
-#[derive(Default, Debug, Copy, Clone, PartialEq)]
-struct Layout {
-    /// Height of the title bar.
-    height: f32,
-    /// Left edge of the first caption button.
-    buttons_start: f32,
-    button_width: f32,
-}
-
-impl Layout {
-    /// Get the hit test code at a position inside the client area.
-    fn hit_test(&self, x: f32, y: f32) -> u32 {
-        if y >= self.height {
-            HTCLIENT
-        } else if x >= self.buttons_start {
-            let index = ((x - self.buttons_start) / self.button_width) as usize;
-            CaptionButton::ALL[index.min(CaptionButton::ALL.len() - 1)].hit_test_code()
-        } else {
-            HTCAPTION
-        }
-    }
-}
 
 /// State shared with the window procedure.
 struct State {
     original_proc: WNDPROC,
-    layout: Cell<Layout>,
-    hovered: Cell<Option<CaptionButton>>,
-    pressed: Cell<Option<CaptionButton>>,
+    height: Cell<i32>,
     dpi_changing: Cell<bool>,
-}
-
-/// Colors of the caption buttons.
-pub struct ButtonColors {
-    pub background: Rgb,
-    pub hover_background: Rgb,
-    pub foreground: Rgb,
 }
 
 /// Title bar of a window.
@@ -124,7 +52,7 @@ pub struct TitleBar {
 }
 
 impl TitleBar {
-    /// Replace the native title bar of a window.
+    /// Extend a window's client area over its title bar.
     ///
     /// The window must belong to the current thread. This returns `None` if the native title bar
     /// couldn't be replaced.
@@ -133,9 +61,7 @@ impl TitleBar {
             let original_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
             let state = Rc::new(State {
                 original_proc: mem::transmute::<isize, WNDPROC>(original_proc),
-                layout: Default::default(),
-                hovered: Default::default(),
-                pressed: Default::default(),
+                height: Default::default(),
                 dpi_changing: Default::default(),
             });
 
@@ -151,28 +77,40 @@ impl TitleBar {
             let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
             SetWindowPos(hwnd, ptr::null_mut(), 0, 0, 0, 0, flags);
 
+            // Use the same background as native title bars on Windows 11, since the frame would be
+            // black inside of the client area. This fails on older versions, which don't need it.
+            let backdrop = DWMSBT_MAINWINDOW;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                &backdrop as *const _ as *const _,
+                size_of_val(&backdrop) as u32,
+            );
+
             Some(Self { hwnd, state })
         }
     }
 
-    /// Height of the title bar in physical pixels.
-    pub fn height(scale_factor: f32) -> f32 {
-        (HEIGHT * scale_factor).floor()
+    /// Height of a native title bar in physical pixels.
+    pub fn native_height(&self) -> f32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        let caption = unsafe { GetSystemMetricsForDpi(SM_CYCAPTION, dpi) };
+        (caption + frame_height(dpi)) as f32
     }
 
-    /// Width of all caption buttons in physical pixels.
+    /// Width of the native buttons in physical pixels.
     pub fn buttons_width(scale_factor: f32) -> f32 {
-        (BUTTON_WIDTH * scale_factor).floor() * CaptionButton::ALL.len() as f32
+        (BUTTONS_WIDTH * scale_factor).ceil()
     }
 
-    /// Update the areas of the title bar for the window's width.
-    pub fn set_layout(&self, width: f32, scale_factor: f32) {
-        let buttons_width = Self::buttons_width(scale_factor);
-        self.state.layout.set(Layout {
-            height: Self::height(scale_factor),
-            buttons_start: width - buttons_width,
-            button_width: buttons_width / CaptionButton::ALL.len() as f32,
-        });
+    /// Set the height of the area in which Windows draws the title bar.
+    pub fn set_height(&self, height: f32) {
+        let height = height as i32;
+        if self.state.height.replace(height) != height {
+            let margins =
+                MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: height, cyBottomHeight: 0 };
+            unsafe { DwmExtendFrameIntoClientArea(self.hwnd, &margins) };
+        }
     }
 
     /// Resize the window's client area.
@@ -189,86 +127,23 @@ impl TitleBar {
             SetWindowPos(self.hwnd, ptr::null_mut(), 0, 0, width, height, flags);
         }
     }
+}
 
-    /// Add the caption buttons.
-    pub fn push_button_rects(
-        &self,
-        scale_factor: f32,
-        colors: &ButtonColors,
-        rects: &mut Vec<RenderRect>,
-    ) {
-        let layout = self.state.layout.get();
-        let is_maximized = unsafe { IsZoomed(self.hwnd) != 0 };
-        let size = (ICON_SIZE * scale_factor).round();
-        let stroke = scale_factor.round().max(1.);
-
-        for (i, button) in CaptionButton::ALL.into_iter().enumerate() {
-            let is_hovered = self.state.hovered.get() == Some(button);
-            let (bg, fg) = match button {
-                CaptionButton::Close if is_hovered => {
-                    (CLOSE_BUTTON_HOVER_COLOR, CLOSE_BUTTON_HOVER_ICON_COLOR)
-                },
-                _ if is_hovered => (colors.hover_background, colors.foreground),
-                _ => (colors.background, colors.foreground),
-            };
-
-            let button_x = layout.buttons_start + i as f32 * layout.button_width;
-            rects.push(RenderRect::new(button_x, 0., layout.button_width, layout.height, bg, 1.));
-
-            let x = button_x + ((layout.button_width - size) / 2.).floor();
-            let y = ((layout.height - size) / 2.).floor();
-            match button {
-                CaptionButton::Minimize => {
-                    let y = y + (size / 2.).floor();
-                    rects.push(RenderRect::new(x, y, size, stroke, fg, 1.));
-                },
-                CaptionButton::Maximize if is_maximized => {
-                    // The front window covers most of the one behind it.
-                    let offset = (2. * scale_factor).round();
-                    let size = size - offset;
-                    push_outline(x + offset, y, size, stroke, fg, rects);
-                    rects.push(RenderRect::new(x, y + offset, size, size, bg, 1.));
-                    push_outline(x, y + offset, size, stroke, fg, rects);
-                },
-                CaptionButton::Maximize => push_outline(x, y, size, stroke, fg, rects),
-                CaptionButton::Close => push_cross(x, y, size, stroke, fg, rects),
-            }
-        }
+/// Height of the border for resizing the window, including its padding.
+fn frame_height(dpi: u32) -> i32 {
+    unsafe {
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
     }
 }
 
-/// Add the outline of a square.
-fn push_outline(x: f32, y: f32, size: f32, stroke: f32, color: Rgb, rects: &mut Vec<RenderRect>) {
-    let end = size - stroke;
-    rects.push(RenderRect::new(x, y, size, stroke, color, 1.));
-    rects.push(RenderRect::new(x, y + end, size, stroke, color, 1.));
-    rects.push(RenderRect::new(x, y, stroke, size, color, 1.));
-    rects.push(RenderRect::new(x + end, y, stroke, size, color, 1.));
-}
-
-/// Add two crossing diagonal lines.
-fn push_cross(x: f32, y: f32, size: f32, stroke: f32, color: Rgb, rects: &mut Vec<RenderRect>) {
-    for row in 0..size as usize {
-        let row = row as f32;
-        for column in [row, size - 1. - row] {
-            // Smooth the edges with translucent pixels on both sides.
-            let start = x + column - ((stroke - 1.) / 2.).floor();
-            rects.push(RenderRect::new(start - 1., y + row, stroke + 2., 1., color, 0.35));
-            rects.push(RenderRect::new(start, y + row, stroke, 1., color, 1.));
-        }
-    }
-}
-
-/// Height of the border for resizing the window, without its invisible padding.
-fn resize_border(dpi: u32) -> i32 {
-    unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) }
-}
-
-/// Set the hovered button, and redraw the window if it has changed.
-fn set_hovered(hwnd: HWND, state: &State, hovered: Option<CaptionButton>) {
-    if state.hovered.replace(hovered) != hovered {
-        state.pressed.set(None);
-        unsafe { RedrawWindow(hwnd, ptr::null(), ptr::null_mut(), RDW_INTERNALPAINT) };
+/// Get the title bar's element at a distance from the right edge of the window.
+fn caption_hit_test(distance: f32, scale_factor: f32) -> u32 {
+    let button_width = TitleBar::buttons_width(scale_factor) / 3.;
+    match (distance / button_width).ceil() as u32 {
+        0 | 1 => HTCLOSE,
+        2 => HTMAXBUTTON,
+        3 => HTMINBUTTON,
+        _ => HTCAPTION,
     }
 }
 
@@ -294,6 +169,12 @@ unsafe extern "system" fn window_proc(
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         let has_frame = style & WS_CAPTION == WS_CAPTION;
 
+        // Let Windows handle its buttons.
+        let mut result = 0;
+        if has_frame && DwmDefWindowProc(hwnd, message, wparam, lparam, &mut result) != 0 {
+            return result;
+        }
+
         match message {
             WM_NCCALCSIZE if wparam != 0 && has_frame => {
                 let params = lparam as *mut NCCALCSIZE_PARAMS;
@@ -301,12 +182,8 @@ unsafe extern "system" fn window_proc(
                 let result = original();
 
                 // Maximized windows are larger than the screen by the size of their borders.
-                let dpi = GetDpiForWindow(hwnd);
-                let inset = if IsZoomed(hwnd) != 0 {
-                    resize_border(dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
-                } else {
-                    0
-                };
+                let is_maximized = IsZoomed(hwnd) != 0;
+                let inset = if is_maximized { frame_height(GetDpiForWindow(hwnd)) } else { 0 };
                 (*params).rgrc[0].top = top + inset;
 
                 result
@@ -321,50 +198,18 @@ unsafe extern "system" fn window_proc(
                 let mut point = POINT { x: lparam as i16 as i32, y: (lparam >> 16) as i16 as i32 };
                 ScreenToClient(hwnd, &mut point);
 
-                if IsZoomed(hwnd) == 0 && point.y < resize_border(GetDpiForWindow(hwnd)) {
-                    return HTTOP as LRESULT;
+                let is_maximized = IsZoomed(hwnd) != 0;
+                if !is_maximized && point.y < frame_height(GetDpiForWindow(hwnd)) {
+                    HTTOP as LRESULT
+                } else if point.y < state.height.get() {
+                    // Windows doesn't detect its own buttons while the window is maximized.
+                    let mut client = EMPTY_RECT;
+                    GetClientRect(hwnd, &mut client);
+                    let scale_factor = GetDpiForWindow(hwnd) as f32 / 96.;
+                    caption_hit_test((client.right - point.x) as f32, scale_factor) as LRESULT
+                } else {
+                    result
                 }
-
-                state.layout.get().hit_test(point.x as f32, point.y as f32) as LRESULT
-            },
-            WM_NCMOUSEMOVE => {
-                let button = CaptionButton::from_hit_test_code(wparam);
-                set_hovered(hwnd, &state, button);
-                if button.is_none() {
-                    return original();
-                }
-
-                let mut event = TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE | TME_NONCLIENT,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                TrackMouseEvent(&mut event);
-                0
-            },
-            WM_NCMOUSELEAVE | WM_MOUSEMOVE => {
-                set_hovered(hwnd, &state, None);
-                original()
-            },
-            // Windows would draw its own buttons if it handled these clicks.
-            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONUP => {
-                let Some(button) = CaptionButton::from_hit_test_code(wparam) else {
-                    return original();
-                };
-
-                if message != WM_NCLBUTTONUP {
-                    state.pressed.set(Some(button));
-                } else if state.pressed.take() == Some(button) {
-                    let command = match button {
-                        CaptionButton::Minimize => SC_MINIMIZE,
-                        CaptionButton::Maximize if IsZoomed(hwnd) != 0 => SC_RESTORE,
-                        CaptionButton::Maximize => SC_MAXIMIZE,
-                        CaptionButton::Close => SC_CLOSE,
-                    };
-                    PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
-                }
-                0
             },
             WM_DPICHANGED => {
                 state.dpi_changing.set(true);
@@ -377,8 +222,9 @@ unsafe extern "system" fn window_proc(
                 let position = lparam as *mut WINDOWPOS;
                 if (*position).flags & SWP_NOSIZE == 0 && IsZoomed(hwnd) == 0 {
                     let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+                    let dpi = GetDpiForWindow(hwnd);
                     let mut frame = EMPTY_RECT;
-                    AdjustWindowRectExForDpi(&mut frame, style, 0, ex_style, GetDpiForWindow(hwnd));
+                    AdjustWindowRectExForDpi(&mut frame, style, 0, ex_style, dpi);
                     (*position).cy += frame.top;
                 }
                 original()
@@ -399,15 +245,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hit_test() {
-        let layout = Layout { height: 32., buttons_start: 150., button_width: 50. };
-        assert_eq!(layout.hit_test(0., 0.), HTCAPTION);
-        assert_eq!(layout.hit_test(149., 31.), HTCAPTION);
-        assert_eq!(layout.hit_test(150., 0.), HTMINBUTTON);
-        assert_eq!(layout.hit_test(200., 0.), HTMAXBUTTON);
-        assert_eq!(layout.hit_test(299., 31.), HTCLOSE);
-        assert_eq!(layout.hit_test(300., 31.), HTCLOSE);
-        assert_eq!(layout.hit_test(299., 32.), HTCLIENT);
-        assert_eq!(Layout::default().hit_test(0., 0.), HTCLIENT);
+    fn caption_buttons() {
+        assert_eq!(caption_hit_test(1., 1.), HTCLOSE);
+        assert_eq!(caption_hit_test(46., 1.), HTCLOSE);
+        assert_eq!(caption_hit_test(47., 1.), HTMAXBUTTON);
+        assert_eq!(caption_hit_test(138., 1.), HTMINBUTTON);
+        assert_eq!(caption_hit_test(139., 1.), HTCAPTION);
+        assert_eq!(caption_hit_test(139., 2.), HTMAXBUTTON);
     }
 }

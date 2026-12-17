@@ -192,15 +192,21 @@ impl Renderer {
 
     /// Draw a string in a variable location. Used for printing the render timer, warnings and
     /// errors.
+    ///
+    /// Nothing is drawn behind the text without a background color.
     pub fn draw_string(
         &mut self,
         point: Point<usize>,
         fg: Rgb,
-        bg: Rgb,
+        bg: impl Into<Option<Rgb>>,
         string_chars: impl Iterator<Item = char>,
         size_info: &SizeInfo,
         glyph_cache: &mut GlyphCache,
     ) {
+        let bg = bg.into();
+        let bg_alpha = if bg.is_some() { 1. } else { 0. };
+        let bg = bg.unwrap_or(fg);
+
         let mut wide_char_spacer = false;
         let cells = string_chars.enumerate().filter_map(|(i, character)| {
             let flags = if wide_char_spacer {
@@ -219,7 +225,7 @@ impl Renderer {
                 character,
                 extra: None,
                 flags,
-                bg_alpha: 1.0,
+                bg_alpha,
                 fg,
                 bg,
                 underline: fg,
@@ -275,6 +281,17 @@ impl Renderer {
             );
             gl::Clear(gl::COLOR_BUFFER_BIT);
         }
+    }
+
+    /// Make everything up to `height` pixels below the top of the window transparent.
+    pub fn clear_top(&self, size_info: &SizeInfo, height: f32) {
+        let y = size_info.height() as i32 - height as i32;
+        unsafe {
+            gl::Enable(gl::SCISSOR_TEST);
+            gl::Scissor(0, y, size_info.width() as i32, height as i32);
+        }
+        self.clear(Rgb::default(), 0.);
+        unsafe { gl::Disable(gl::SCISSOR_TEST) };
     }
 
     /// Get the context reset status.

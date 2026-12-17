@@ -52,7 +52,7 @@ use crate::display::hint::{HintMatch, HintState};
 use crate::display::meter::Meter;
 use crate::display::tab_bar::{CLOSE_BUTTON_LABEL, Segment, TabBar, TabBarElement};
 #[cfg(windows)]
-use crate::display::title_bar::ButtonColors;
+use crate::display::title_bar::TitleBar;
 use crate::display::window::Window;
 use crate::event::{Event, EventType, Mouse, SearchState};
 use crate::message_bar::{MessageBuffer, MessageType};
@@ -534,6 +534,8 @@ impl Display {
         );
 
         size_info.reserve_title_bar(window.title_bar_height());
+        #[cfg(windows)]
+        window.set_title_bar_height(size_info.title_bar_height);
 
         info!("Cell size: {cell_width} x {cell_height}");
         info!("Padding: {} x {}", size_info.padding_x(), size_info.padding_y());
@@ -778,6 +780,8 @@ impl Display {
         );
 
         new_size.reserve_title_bar(self.window.title_bar_height());
+        #[cfg(windows)]
+        self.window.set_title_bar_height(new_size.title_bar_height);
         if self.tab_bar.is_visible() {
             new_size.reserve_tab_bar();
         }
@@ -970,12 +974,9 @@ impl Display {
 
         let mut rects = lines.rects(&metrics, &size_info);
 
-        // Draw title and tab bar backgrounds.
+        // Draw tab bar background.
         let show_title_bar = size_info.title_bar_height > 0.;
         let show_tab_bar = size_info.tab_bar_height > 0.;
-        if show_title_bar {
-            self.push_title_bar_rects(config, &mut rects);
-        }
         if show_tab_bar {
             self.push_tab_bar_rects(config, &mut rects);
         }
@@ -1115,8 +1116,9 @@ impl Display {
             self.renderer.draw_rects(&size_info, &metrics, rects);
         }
 
+        #[cfg(windows)]
         if show_title_bar {
-            self.draw_title(config);
+            self.draw_title();
         }
 
         if show_tab_bar {
@@ -1456,26 +1458,6 @@ impl Display {
         self.size_info.title_bar_height > 0. || self.tab_bar.is_visible()
     }
 
-    /// Add the title bar's background and buttons.
-    fn push_title_bar_rects(&self, config: &UiConfig, rects: &mut Vec<RenderRect>) {
-        let (width, height) = (self.size_info.width(), self.size_info.title_bar_height);
-        let background = Self::tab_bar_color(config, TAB_BAR_CONTRAST);
-        rects.push(RenderRect::new(0., 0., width, height, background, 1.));
-
-        #[cfg(windows)]
-        if let Some(title_bar) = self.window.title_bar() {
-            let scale_factor = self.window.scale_factor as f32;
-            title_bar.set_layout(width, scale_factor);
-
-            let colors = ButtonColors {
-                background,
-                hover_background: Self::tab_bar_color(config, TAB_BAR_ACTIVE_CONTRAST),
-                foreground: config.colors.primary.foreground,
-            };
-            title_bar.push_button_rects(scale_factor, &colors, rects);
-        }
-    }
-
     /// Add the backgrounds of the tab bar.
     fn push_tab_bar_rects(&self, config: &UiConfig, rects: &mut Vec<RenderRect>) {
         let size_info = &self.size_info;
@@ -1532,15 +1514,17 @@ impl Display {
     }
 
     /// Draw the active tab's title, centered inside of the title bar.
+    ///
+    /// The title bar's background and buttons are drawn by Windows, below all transparent pixels.
+    #[cfg(windows)]
     #[inline(never)]
-    fn draw_title(&mut self, config: &UiConfig) {
-        let mut size_info = self.bar_viewport(0., self.size_info.title_bar_height);
+    fn draw_title(&mut self) {
+        let height = self.size_info.title_bar_height;
+        self.renderer.clear_top(&self.size_info, height);
 
         // Use the same margin on both sides, to keep the title centered next to the buttons.
-        #[cfg(windows)]
-        let margin = title_bar::TitleBar::buttons_width(self.window.scale_factor as f32);
-        #[cfg(not(windows))]
-        let margin = 0.;
+        let mut size_info = self.bar_viewport(0., height);
+        let margin = TitleBar::buttons_width(self.window.scale_factor as f32);
         let max_width = ((size_info.width - 2. * margin) / size_info.cell_width) as usize;
         let label = tab_bar::shorten_title(self.window.title(), max_width);
         if label.is_empty() {
@@ -1553,10 +1537,10 @@ impl Display {
         size_info.padding_x = ((size_info.width - width) / 2.).floor().max(0.);
         self.renderer.resize(&size_info);
 
-        let fg = config.colors.primary.foreground;
-        let bg = Self::tab_bar_color(config, TAB_BAR_CONTRAST);
+        let fg = self.window.title_bar_foreground();
         let point = Point::new(0, Column(1));
-        self.renderer.draw_string(point, fg, bg, label.chars(), &size_info, &mut self.glyph_cache);
+        let glyph_cache = &mut self.glyph_cache;
+        self.renderer.draw_string(point, fg, None, label.chars(), &size_info, glyph_cache);
 
         self.renderer.resize(&self.size_info);
     }

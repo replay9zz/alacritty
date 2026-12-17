@@ -46,6 +46,8 @@ use crate::config::UiConfig;
 use crate::config::window::{Decorations, Identity, WindowConfig};
 use crate::display::SizeInfo;
 #[cfg(windows)]
+use crate::display::color::Rgb;
+#[cfg(windows)]
 use crate::display::title_bar::TitleBar;
 
 /// Window icon for `_NET_WM_ICON` property.
@@ -122,7 +124,7 @@ pub struct Window {
     mouse_visible: bool,
     ime_inhibitor: ImeInhibitor,
 
-    /// Title bar drawn by Alacritty, in place of the native one.
+    /// Title bar with a title drawn by Alacritty.
     #[cfg(windows)]
     title_bar: Option<TitleBar>,
 }
@@ -261,20 +263,38 @@ impl Window {
         self.window.focus_window();
     }
 
-    /// Title bar drawn by Alacritty, unless the window is fullscreen.
+    /// Title bar with a title drawn by Alacritty, unless the window is fullscreen.
     #[cfg(windows)]
     pub fn title_bar(&self) -> Option<&TitleBar> {
         self.title_bar.as_ref().filter(|_| self.window.fullscreen().is_none())
     }
 
-    /// Height of the title bar drawn by Alacritty in physical pixels.
+    /// Height of the title bar inside of the window, in physical pixels.
     #[inline]
     pub fn title_bar_height(&self) -> f32 {
         #[cfg(windows)]
-        if self.title_bar().is_some() {
-            return TitleBar::height(self.scale_factor as f32);
+        if let Some(title_bar) = self.title_bar() {
+            return title_bar.native_height();
         }
         0.
+    }
+
+    /// Set the height of the title bar inside of the window.
+    #[cfg(windows)]
+    pub fn set_title_bar_height(&self, height: f32) {
+        if let Some(title_bar) = &self.title_bar {
+            title_bar.set_height(height);
+        }
+    }
+
+    /// Color for text inside of the title bar.
+    #[cfg(windows)]
+    pub fn title_bar_foreground(&self) -> Rgb {
+        match (self.window.theme(), self.window.has_focus()) {
+            (Some(Theme::Light), true) => Rgb::new(0x00, 0x00, 0x00),
+            (_, true) => Rgb::new(0xff, 0xff, 0xff),
+            (_, false) => Rgb::new(0x85, 0x85, 0x85),
+        }
     }
 
     /// Set the window title.
