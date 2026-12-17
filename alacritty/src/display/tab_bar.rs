@@ -12,34 +12,29 @@ use crate::string::{ShortenDirection, StrShortener};
 /// Minimum width of a tab in columns required to show its close button.
 const MIN_CLOSE_BUTTON_WIDTH: usize = 10;
 
-/// Width of the buttons in columns, including one column of padding on each side.
+/// Width of the close button in columns, including one column of padding on each side.
 const BUTTON_WIDTH: usize = 3;
 
 /// Label of the button for closing a tab.
 pub const CLOSE_BUTTON_LABEL: char = '×';
-
-/// Label of the button for creating a new tab.
-const NEW_TAB_BUTTON_LABEL: char = '+';
 
 /// Element of the tab bar.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum TabBarElement {
     Tab(usize),
     CloseButton(usize),
-    NewTabButton,
 }
 
 impl TabBarElement {
     /// Index of the tab this element belongs to.
-    fn tab_index(self) -> Option<usize> {
+    fn tab_index(self) -> usize {
         match self {
-            Self::Tab(index) | Self::CloseButton(index) => Some(index),
-            Self::NewTabButton => None,
+            Self::Tab(index) | Self::CloseButton(index) => index,
         }
     }
 }
 
-/// Visible section of the tab bar, which is either a tab or the new tab button.
+/// Visible section of the tab bar, which is occupied by a single tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
     /// Columns occupied by the segment.
@@ -88,17 +83,13 @@ impl TabBar {
     /// Whether the mouse cursor is above a tab, which makes its close button visible.
     #[inline]
     pub fn is_tab_hovered(&self, index: usize) -> bool {
-        self.hovered.and_then(TabBarElement::tab_index) == Some(index)
+        self.hovered.map(TabBarElement::tab_index) == Some(index)
     }
 
     /// Get the element at the specified column.
     ///
     /// Close buttons are returned even if they're hidden because their tab isn't hovered.
     pub fn element_at(&self, column: usize, columns: usize) -> Option<TabBarElement> {
-        if Self::new_tab_button(self.titles.len(), columns).is_some_and(|r| r.contains(&column)) {
-            return Some(TabBarElement::NewTabButton);
-        }
-
         let (index, tab) =
             self.tabs(columns).enumerate().find(|(_, range)| range.contains(&column))?;
         if self.close_button_columns(&tab).is_some_and(|range| range.contains(&column)) {
@@ -110,46 +101,23 @@ impl TabBar {
 
     /// Visible segments of the tab bar, from left to right.
     pub fn segments(&self, columns: usize) -> Vec<Segment> {
-        let mut segments: Vec<_> = self
-            .tabs(columns)
+        self.tabs(columns)
             .zip(&self.titles)
             .enumerate()
             .map(|(index, (tab, title))| self.tab_segment(index, tab, title))
-            .collect();
-
-        if let Some(columns) = Self::new_tab_button(self.titles.len(), columns) {
-            segments.push(Segment {
-                label_column: columns.start + BUTTON_WIDTH / 2,
-                label: NEW_TAB_BUTTON_LABEL.into(),
-                close_button: None,
-                is_active: false,
-                is_hovered: self.hovered == Some(TabBarElement::NewTabButton),
-                columns,
-            });
-        }
-
-        segments
+            .collect()
     }
 
     /// Columns of each visible tab.
     ///
-    /// All columns which aren't used by the new tab button are evenly distributed between the tabs.
+    /// All columns are evenly distributed between the tabs.
     fn tabs(&self, columns: usize) -> impl Iterator<Item = Range<usize>> {
         let count = self.titles.len();
-        let available = match Self::new_tab_button(count, columns) {
-            Some(button) => button.start,
-            None => cmp::max(columns, count),
-        };
+        let available = cmp::max(columns, count);
 
         (0..count)
             .map(move |i| i * available / count..(i + 1) * available / count)
             .take_while(move |tab| tab.end <= columns)
-    }
-
-    /// Columns of the new tab button, if there is enough space for it.
-    fn new_tab_button(tab_count: usize, columns: usize) -> Option<Range<usize>> {
-        let start = columns.checked_sub(BUTTON_WIDTH)?;
-        (start >= tab_count).then_some(start..columns)
     }
 
     /// Columns of a tab's close button, if there is enough space for it.
@@ -175,15 +143,7 @@ impl TabBar {
         };
         let max_width = columns.len() - 2 * margin;
 
-        // Strip characters which do not occupy any cells, since they'd break the alignment.
-        let title: String =
-            title.chars().filter(|c| c.width().is_some_and(|width| width > 0)).collect();
-
-        // The shortener emits a spacer for every fullwidth character, so each character of the
-        // shortened text corresponds to one column.
-        let label: String =
-            StrShortener::new(&title, max_width, ShortenDirection::Right, Some(SHORTENER))
-                .collect();
+        let label = shorten_title(title, max_width);
         let label_width = label.chars().count();
 
         Segment {
@@ -197,6 +157,16 @@ impl TabBar {
             columns,
         }
     }
+}
+
+/// Limit the width of a title, with each character of the result corresponding to one column.
+pub fn shorten_title(title: &str, max_width: usize) -> String {
+    // Strip characters which do not occupy any cells, since they'd break the alignment.
+    let title: String =
+        title.chars().filter(|c| c.width().is_some_and(|width| width > 0)).collect();
+
+    // The shortener emits a spacer for every fullwidth character.
+    StrShortener::new(&title, max_width, ShortenDirection::Right, Some(SHORTENER)).collect()
 }
 
 #[cfg(test)]
@@ -228,14 +198,12 @@ mod tests {
         let tab_bar = tab_bar(&["a", "b"]);
 
         // Each tab is 10 columns wide.
-        assert_eq!(tab_bar.element_at(0, 23), Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.element_at(6, 23), Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.element_at(7, 23), Some(TabBarElement::CloseButton(0)));
-        assert_eq!(tab_bar.element_at(10, 23), Some(TabBarElement::Tab(1)));
-        assert_eq!(tab_bar.element_at(19, 23), Some(TabBarElement::CloseButton(1)));
-        assert_eq!(tab_bar.element_at(20, 23), Some(TabBarElement::NewTabButton));
-        assert_eq!(tab_bar.element_at(22, 23), Some(TabBarElement::NewTabButton));
-        assert_eq!(tab_bar.element_at(23, 23), None);
+        assert_eq!(tab_bar.element_at(0, 20), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.element_at(6, 20), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.element_at(7, 20), Some(TabBarElement::CloseButton(0)));
+        assert_eq!(tab_bar.element_at(10, 20), Some(TabBarElement::Tab(1)));
+        assert_eq!(tab_bar.element_at(19, 20), Some(TabBarElement::CloseButton(1)));
+        assert_eq!(tab_bar.element_at(20, 20), None);
     }
 
     #[test]
@@ -243,26 +211,26 @@ mod tests {
         let tab_bar = tab_bar_with_button(&["a", "b"], TabCloseButton::Left);
 
         // Each tab is 10 columns wide.
-        assert_eq!(tab_bar.element_at(0, 23), Some(TabBarElement::CloseButton(0)));
-        assert_eq!(tab_bar.element_at(2, 23), Some(TabBarElement::CloseButton(0)));
-        assert_eq!(tab_bar.element_at(3, 23), Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.element_at(10, 23), Some(TabBarElement::CloseButton(1)));
+        assert_eq!(tab_bar.element_at(0, 20), Some(TabBarElement::CloseButton(0)));
+        assert_eq!(tab_bar.element_at(2, 20), Some(TabBarElement::CloseButton(0)));
+        assert_eq!(tab_bar.element_at(3, 20), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.element_at(10, 20), Some(TabBarElement::CloseButton(1)));
     }
 
     #[test]
     fn no_close_button_in_narrow_tabs() {
         let mut tab_bar = tab_bar(&["a", "b"]);
         tab_bar.set_hovered(Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.element_at(8, 21), Some(TabBarElement::Tab(0)));
-        assert_eq!(tab_bar.segments(21)[0].close_button, None);
+        assert_eq!(tab_bar.element_at(8, 18), Some(TabBarElement::Tab(0)));
+        assert_eq!(tab_bar.segments(18)[0].close_button, None);
     }
 
     #[test]
     fn segments_fill_all_columns() {
         for count in 2..12 {
-            for columns in count + BUTTON_WIDTH..100 {
+            for columns in count..100 {
                 let segments = tab_bar(&vec!["title"; count]).segments(columns);
-                assert_eq!(segments.len(), count + 1);
+                assert_eq!(segments.len(), count);
 
                 let mut end = 0;
                 for segment in &segments {
@@ -272,7 +240,7 @@ mod tests {
                 assert_eq!(end, columns);
 
                 // The width of tabs differs by at most one column.
-                let widths = segments[..count].iter().map(|segment| segment.columns.len());
+                let widths = segments.iter().map(|segment| segment.columns.len());
                 assert!(widths.clone().max().unwrap() - widths.min().unwrap() <= 1);
             }
         }
@@ -281,12 +249,12 @@ mod tests {
     #[test]
     fn close_button_only_visible_while_hovered() {
         let mut tab_bar = tab_bar(&["a", "b"]);
-        assert!(tab_bar.segments(23).iter().all(|segment| segment.close_button.is_none()));
-        let label_column = tab_bar.segments(23)[1].label_column;
+        assert!(tab_bar.segments(20).iter().all(|segment| segment.close_button.is_none()));
+        let label_column = tab_bar.segments(20)[1].label_column;
 
         for element in [TabBarElement::Tab(1), TabBarElement::CloseButton(1)] {
             tab_bar.set_hovered(Some(element));
-            let segments = tab_bar.segments(23);
+            let segments = tab_bar.segments(20);
             assert_eq!(segments[0].close_button, None);
             assert_eq!(segments[1].close_button, Some(18));
             assert!(segments[1].is_hovered);
@@ -299,14 +267,13 @@ mod tests {
     #[test]
     fn centered_labels() {
         let tab_bar = tab_bar(&["ab", "a very long title", "日本語のタイトル", "e\u{301}\t"]);
-        let segments = tab_bar.segments(51);
+        let segments = tab_bar.segments(48);
 
         // Each tab is 12 columns wide, with 6 columns for the label.
         let label = |i: usize| (segments[i].label_column, segments[i].label.as_str());
         assert_eq!(label(0), (5, "ab"));
         assert_eq!(label(1), (15, "a ver…"));
         assert_eq!(label(3), (41, "e"));
-        assert_eq!(label(4), (49, "+"));
 
         // Fullwidth characters are followed by a spacer.
         assert!(segments[2].label.starts_with("日 本 "));

@@ -21,6 +21,7 @@ Notable changes to the `alacritty_terminal` crate are documented in its
 - Tabs on Windows, Linux, and BSD, using the existing tab actions and a built-in tab bar
 - `CloseTab` action, bound to `Control|Shift|W` outside of macOS
 - Support for `~` in `general.working_directory` and `--working-directory`
+- Title bar on Windows with a centered title and without an icon
 - `window.tab_close_button` option, to place the close button of hovered tabs on either side
 - PowerShell integration on Windows, using the running command or current directory as title and
     making `cd` without arguments go to the home directory

@@ -2000,14 +2000,14 @@ impl input::Processor<EventProxy, ActionContext<'_, Notifier, EventProxy>> {
                     TerminalEvent::Title(title) => {
                         if !self.ctx.preserve_title && self.ctx.config.window.dynamic_title {
                             self.ctx.window().set_title(title);
-                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
+                            *self.ctx.dirty |= self.ctx.display.shows_title();
                         }
                     },
                     TerminalEvent::ResetTitle => {
                         let window_config = &self.ctx.config.window;
                         if !self.ctx.preserve_title && window_config.dynamic_title {
                             self.ctx.display.window.set_title(window_config.identity.title.clone());
-                            *self.ctx.dirty |= self.ctx.display.tab_bar.is_visible();
+                            *self.ctx.dirty |= self.ctx.display.shows_title();
                         }
                     },
                     TerminalEvent::Bell => {

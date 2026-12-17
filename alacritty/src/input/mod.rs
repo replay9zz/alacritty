@@ -1100,7 +1100,6 @@ impl<T: EventListener, A: ActionContext<T>> Processor<T, A> {
             (MouseButton::Left, Some(TabBarElement::Tab(index))) => {
                 self.ctx.select_tab(TabSelection::Index(index));
             },
-            (MouseButton::Left, Some(TabBarElement::NewTabButton)) => self.ctx.create_new_tab(),
             (MouseButton::Left, Some(TabBarElement::CloseButton(index)))
             | (
                 MouseButton::Middle,
