@@ -6,6 +6,12 @@ documented in its own [CHANGELOG](./CHANGELOG.md).
 The sections should follow the order `Packaging`, `Added`, `Changed`, `Fixed` and `Removed`. When a
 version is released, its section is used as the release's description.
 
+## 1.0.2
+
+### Fixed
+
+- Symbols such as `✳` and `⚠` being drawn as oversized emoji outlines on Windows
+
 ## 1.0.1
 
 ### Packaging
