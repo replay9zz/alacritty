@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 
 use ahash::RandomState;
+#[cfg(windows)]
+use crossfont::BitmapBuffer;
 use crossfont::{
     Error as RasterizerError, FontDesc, FontKey, GlyphKey, Metrics, Rasterize, RasterizedGlyph,
     Rasterizer, Size, Slant, Style, Weight,
 };
 use log::{error, info};
 use unicode_width::UnicodeWidthChar;
+#[cfg(windows)]
+use unicode_width::UnicodeWidthStr;
 
 use crate::config::font::{Font, FontDescription};
 use crate::config::ui_config::Delta;
@@ -221,6 +225,10 @@ impl GlyphCache {
             .flatten()
             .map_or_else(|| self.rasterizer.get_glyph(glyph_key), Ok);
 
+        #[cfg(windows)]
+        let rasterized =
+            rasterized.map(|glyph| emoji_to_symbol(&mut self.rasterizer, glyph_key, glyph));
+
         let glyph = match rasterized {
             Ok(rasterized) => self.load_glyph(loader, rasterized),
             // Load fallback glyph.
@@ -314,5 +322,86 @@ impl GlyphCache {
         self.load_glyphs_for_font(self.bold_key, loader);
         self.load_glyphs_for_font(self.italic_key, loader);
         self.load_glyphs_for_font(self.bold_italic_key, loader);
+    }
+}
+
+/// Use a symbol instead of an emoji for characters which are text by default, like `✳` and `⚠`.
+///
+/// Windows falls back to its emoji font even for these. Since colored fonts aren't supported, the
+/// emoji would just be an outline, which doesn't fit into a single cell.
+#[cfg(windows)]
+fn emoji_to_symbol(
+    rasterizer: &mut Rasterizer,
+    glyph_key: GlyphKey,
+    glyph: RasterizedGlyph,
+) -> RasterizedGlyph {
+    // ASCII is part of every font, but digits have an emoji variant too.
+    let character = glyph_key.character;
+    if character.is_ascii()
+        || character.width() != Some(1)
+        || format!("{character}\u{fe0f}").width() != 2
+    {
+        return glyph;
+    }
+
+    // The rasterizer doesn't expose which font was used, so compare the glyph with every style.
+    for weight in [Weight::Normal, Weight::Bold] {
+        for slant in [Slant::Normal, Slant::Italic] {
+            let mut rasterize = |family: &str| {
+                let desc = FontDesc::new(family, Style::Description { slant, weight });
+                let font_key = rasterizer.load_font(&desc, glyph_key.size).ok()?;
+                rasterizer.get_glyph(GlyphKey { font_key, ..glyph_key }).ok()
+            };
+
+            let is_emoji = rasterize("Segoe UI Emoji").is_some_and(|emoji| {
+                matches!(
+                    (&emoji.buffer, &glyph.buffer),
+                    (BitmapBuffer::Rgb(emoji), BitmapBuffer::Rgb(glyph)) if emoji == glyph
+                )
+            });
+            if is_emoji {
+                return rasterize("Segoe UI Symbol").unwrap_or(glyph);
+            }
+        }
+    }
+
+    glyph
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emoji_to_symbol_only_for_text() {
+        let mut rasterizer = Rasterizer::new().unwrap();
+        let size = Size::new(12.);
+
+        for weight in [Weight::Normal, Weight::Bold] {
+            // Get the bounds of a glyph before and after replacing it.
+            let mut rasterize = |family: &str, character| {
+                let desc =
+                    FontDesc::new(family, Style::Description { slant: Slant::Normal, weight });
+                let font_key = rasterizer.load_font(&desc, size).unwrap();
+                let glyph_key = GlyphKey { font_key, character, size };
+                let bounds = |glyph: &RasterizedGlyph| (glyph.width, glyph.height, glyph.top);
+
+                let glyph = rasterizer.get_glyph(glyph_key).unwrap();
+                let original = bounds(&glyph);
+                (original, bounds(&emoji_to_symbol(&mut rasterizer, glyph_key, glyph)))
+            };
+
+            // Consolas has no `✳`, so Windows falls back to an emoji.
+            let (original, replaced) = rasterize("Consolas", '✳');
+            assert_eq!(original, rasterize("Segoe UI Emoji", '✳').0);
+            assert_eq!(replaced, rasterize("Segoe UI Symbol", '✳').0);
+            assert_ne!(original, replaced);
+
+            // Keep characters which are part of the font, or emoji by default.
+            for character in ['♥', '⚡', 'a', '1'] {
+                let (original, replaced) = rasterize("Consolas", character);
+                assert_eq!(original, replaced);
+            }
+        }
     }
 }
