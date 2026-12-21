@@ -6,6 +6,13 @@ documented in its own [CHANGELOG](./CHANGELOG.md).
 The sections should follow the order `Packaging`, `Added`, `Changed`, `Fixed` and `Removed`. When a
 version is released, its section is used as the release's description.
 
+## 1.0.2
+
+### Fixed
+
+- Crash when scrolling in region while looking at scrollback, from upstream
+- Freezing when searching partially truncated fullwidth characters, from upstream
+
 ## 1.0.1
 
 ### Packaging
