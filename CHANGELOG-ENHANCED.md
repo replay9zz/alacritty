@@ -10,6 +10,8 @@ version is released, its section is used as the release's description.
 
 ### Fixed
 
+- Crash when scrolling in region while looking at scrollback, from upstream
+- Freezing when searching partially truncated fullwidth characters, from upstream
 - Symbols such as `✳` and `⚠` being drawn as oversized emoji outlines on Windows
 
 ## 1.0.1
